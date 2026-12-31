@@ -22,6 +22,7 @@ __pycache__/
 /work/
 /sce_sys/*
 !/sce_sys/param.json
-# our own pictures, made by tools/art.py and tools/pic.py
+# the pictures on the home screen
 !/sce_sys/icon0.png
 !/sce_sys/pic0.dds
+!/sce_sys/pic1.dds
