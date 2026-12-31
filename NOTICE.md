@@ -25,7 +25,7 @@ Parts of these are in this project's own files:
 - [stb_truetype](https://github.com/nothings/stb), as changed by [Dear ImGui](https://github.com/ocornut/imgui), MIT or public domain: in `src/port/third_party/stb`.
 - AMD FidelityFX FSR 1, MIT: the sharpening in mw3-recomp. Notice in `licenses/third-party/FSR1.txt`.
 - Font, SIL Open Font License 1.1: [Barlow](https://github.com/jpt/barlow) (from mw3-recomp; `src/setup/font.raw` holds its small letters as pictures). The wide letters are our own, drawn by `tools/letters.py`.
-- The icon and the other pictures are our own, drawn by `tools/art.py`. The PlayStation button pictures are drawn by `src/port/runtime/button_pictures.cpp`.
+- The icon, banner and home screen pictures are edits of the Modern Warfare 3 box art, which belongs to Activision. They are not under this project's license. The PlayStation button pictures are drawn by `src/port/runtime/button_pictures.cpp`.
 
 Carried inside the ready-made app: [ps5-clang](https://github.com/MochiKernel/ps5-clang), GPL-3.0, with LLVM, Clang and LLD 18 (Apache-2.0 with LLVM exception).
 

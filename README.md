@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="160" alt="MW3 Recomp"></p>
+<p align="center"><img src="docs/banner.png" width="920" alt="MW3 Recomp"></p>
 
 # Modern Warfare 3 Survival on PS5, in 4K at 60 FPS
 

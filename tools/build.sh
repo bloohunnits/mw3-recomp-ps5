@@ -40,6 +40,6 @@ source $R/tools/setup.sh
 step "7/7 App folder"
 rm -rf $A; mkdir -p $A/kit $A/sce_sys $A/sce_module
 cp $B/eboot.bin $W/setup/setup.bin $A/; cp -r $K/. $A/kit/; cp $W/tool/libc.prx $A/sce_module/; cp $R/sce_sys/param.json $A/sce_sys/
-for f in icon0.png pic0.dds snd0.at9; do [ ! -f $R/sce_sys/$f ] || cp $R/sce_sys/$f $A/sce_sys/; done; cp $A/sce_sys/pic0.dds $A/sce_sys/pic1.dds
+for f in icon0.png pic0.dds pic1.dds snd0.at9; do [ ! -f $R/sce_sys/$f ] || cp $R/sce_sys/$f $A/sce_sys/; done; [ -f $R/sce_sys/pic1.dds ] || cp $A/sce_sys/pic0.dds $A/sce_sys/pic1.dds
 python3 $R/tools/check_app.py $A $X/mw3/tu0/default.pe
 echo "setup key: $(cat $K/version.txt)"; du -sh $A | cut -f1

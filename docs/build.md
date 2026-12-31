@@ -25,7 +25,7 @@ The first run downloads the public sources and compiles everything, which takes 
 The result is `out/PPSA99134`. [Install it](install.md) like the download. Your disc is needed to know which names the game's code asks for. Nothing in the
 result comes from it.
 
-**Your own look (optional).** Put `icon0.png`, `pic0.dds` or `snd0.at9` in `sce_sys` before building. `tools/art.py` draws the pictures that are there, and `tools/pic.py` packs the home screen one. `tools/letters.py` makes the letters of the setup screen.
+**Your own look (optional).** Put `icon0.png`, `pic0.dds` (home screen), `pic1.dds` (while opening) or `snd0.at9` in `sce_sys` before building. `tools/art.py` draws a plain set without the box art, and `tools/pic.py` packs the home screen one. `tools/letters.py` makes the letters of the setup screen.
 
 **Does an update build the game again on every PS5?** Only if `kit/version.txt` changes. The last lines of the build show it. Pictures, letters, `setup.bin` and most of the app do not count for it.
 
