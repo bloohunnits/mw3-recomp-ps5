@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index b74f75f..f62a898 100644
+index b74f75f..2cea8cc 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -242,6 +242,10 @@ option(MW2_LOGGING "Emit the runtime's log" ON)
@@ -38,7 +38,26 @@ index b74f75f..f62a898 100644
      "${CMAKE_SOURCE_DIR}/runtime/online/server.cpp"
      "${CMAKE_SOURCE_DIR}/runtime/online/steam.cpp"
      "${CMAKE_SOURCE_DIR}/runtime/online/demonware.cpp"
-@@ -849,7 +858,13 @@ endif()
+@@ -841,6 +850,18 @@ set(MW2_OUTPUT_NAME "${MW2_LIBRARY_NAME}")
+ set_target_properties(mw2 PROPERTIES OUTPUT_NAME "${MW2_OUTPUT_NAME}")
+ target_link_libraries(mw2 PRIVATE ppc_recomp)
+ target_compile_options(mw2 PRIVATE ${MW2_ARCH_OPTIONS})
++# The runtime compiled for the paths real play takes: MW3_PROFILE=make builds one that records them (LLVM_PROFILE_FILE), and
++# MW3_PROFILE=<file> uses what was recorded. A profile from one processor serves another: it is counts of the source's own branches.
++set(MW3_PROFILE "" CACHE STRING "make, or the .profdata to compile with")
++if(MW3_PROFILE STREQUAL "make")
++    target_compile_options(mw2 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fprofile-instr-generate>)
++    target_compile_definitions(mw2 PRIVATE MW3_PROFILE_MAKE=1)
++    target_link_options(mw2 PRIVATE -fprofile-instr-generate)
++elseif(MW3_PROFILE)
++    target_compile_options(mw2 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fprofile-instr-use=${MW3_PROFILE}>
++                           $<$<COMPILE_LANGUAGE:CXX>:-Wno-profile-instr-unprofiled> $<$<COMPILE_LANGUAGE:CXX>:-Wno-profile-instr-out-of-date>
++                           $<$<COMPILE_LANGUAGE:CXX>:-Wno-backend-plugin>)
++endif()
+ if(MW2_X86_LEVEL STREQUAL "x86-64")
+     # Explicit baseline diagnostic builds use SIMDe's portable fallbacks.
+     set_property(SOURCE "${CMAKE_SOURCE_DIR}/runtime/cpu_level.cpp"
+@@ -849,7 +870,13 @@ endif()
  # The one file that must run on any x86-64 processor: it checks for the others.
  # Compiled to machine code at once, so the link-time optimiser cannot mix it
  # with code of the higher level.
@@ -53,7 +72,7 @@ index b74f75f..f62a898 100644
  if(MW2_PGO_TRAINING)
      # The runtime leaves with _exit, which writes no profile: this writes it first.
      target_sources(mw2 PRIVATE "${CMAKE_SOURCE_DIR}/runtime/pgo/training.cpp")
-@@ -1080,8 +1095,10 @@ elseif(ANDROID)
+@@ -1080,8 +1107,10 @@ elseif(ANDROID)
  else()
      # The sub_XXXXXXXX guest functions exported so backtrace_symbols can name
      # them, and nothing else (runtime/exports.list).
@@ -64,7 +83,7 @@ index b74f75f..f62a898 100644
      set_property(TARGET mw2 APPEND PROPERTY LINK_DEPENDS
          ${CMAKE_CURRENT_SOURCE_DIR}/runtime/exports.list)
      if(MW2_PORTABLE)
-@@ -1089,7 +1106,11 @@ else()
+@@ -1089,7 +1118,11 @@ else()
      endif()
  endif()
  
@@ -77,7 +96,7 @@ index b74f75f..f62a898 100644
      include(FetchContent)
      FetchContent_Declare(SDL3
          GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-@@ -1137,6 +1158,18 @@ endif()
+@@ -1137,6 +1170,18 @@ endif()
  if(NOT WIN32 AND NOT ANDROID)
      target_link_libraries(mw2 PRIVATE pthread)
  endif()
@@ -96,7 +115,7 @@ index b74f75f..f62a898 100644
  
  # The two tools below are for working on the renderer, on Linux.
  if(NOT WIN32 AND NOT ANDROID)
-@@ -1202,16 +1235,40 @@ endif()
+@@ -1202,16 +1247,40 @@ endif()
  # the disc's executables and is in no repository, so a CI runner has none of it
  # (.github/workflows/tests.yml). Including it here is what keeps a local `ctest`
  # running exactly what CI runs.
@@ -498,32 +517,102 @@ index 0000000..608759a
 +    void Blank(int64_t shown);                       // the console's: a refresh began, showing this flip
 +}
 diff --git a/runtime/first_run_safe_area.cpp b/runtime/first_run_safe_area.cpp
-index ee1a7ee..a2aae47 100644
+index ee1a7ee..b38ed40 100644
 --- a/runtime/first_run_safe_area.cpp
 +++ b/runtime/first_run_safe_area.cpp
-@@ -42,8 +42,14 @@
+@@ -42,8 +42,18 @@
  #include "console.h"
  #include "env.h"
  #include "log.h"
++#include "friend_code_page.h"
++#include "native_panel.h"
 +#include "online/service.h"
  
  #include <atomic>
 +#include <chrono>
 +#include <cstdio>
 +#include <cstring>
++#include <functional>
 +#include <set>
++#include <string>
 +#include <vector>
  #include <cstdint>
  
  namespace
-@@ -129,10 +135,113 @@ namespace
+@@ -129,10 +139,181 @@ namespace
      }
  }
  
++// MW2_DUMP_MENUS=<file>: every item of each menu the first time it opens: where it is, its kind, words, and what it does.
++static void DumpItems(uint8_t* base, uint32_t menu)
++{
++    static const char* file = env::Text("MW2_DUMP_MENUS");
++    static std::set<uint32_t> done;
++    if (!file || !done.insert(menu).second) return;
++    FILE* out = std::fopen(file, "a");
++    if (!out) return;
++    const auto good = [](uint32_t at) { return at >= 0x80000000u && at < 0xBFFFF000u; };
++    const auto word = [&](uint32_t at) { return good(at) ? uint32_t(PPC_LOAD_U32(at)) : 0u; };
++    const auto real = [&](uint32_t at) { const uint32_t v = word(at); float f; std::memcpy(&f, &v, 4); return f; };
++    const auto text = [&](uint32_t at) { return good(at) ? std::string(reinterpret_cast<const char*>(base + at), strnlen(reinterpret_cast<const char*>(base + at), 900)) : std::string("-"); };
++    const auto statement = [&](uint32_t at) {
++        std::string line;
++        const uint32_t n = word(at), list = word(at + 4);
++        for (uint32_t i = 0; good(at) && i < n && i < 200; i++)
++        {
++            const uint32_t e = list + i * 12, kind = word(e), what = word(e + 4), value = word(e + 8);
++            char one[64];
++            if (!kind) std::snprintf(one, sizeof one, " op%u", what);
++            else if (what == 2) { line += " '" + text(value) + "'"; continue; }
++            else if (what == 1) std::snprintf(one, sizeof one, " %gf", real(e + 8));
++            else std::snprintf(one, sizeof one, " %d(%u)", int(value), what);
++            line += one;
++        }
++        return line;
++    };
++    struct Walk {
++        static void Set(FILE* out, uint8_t* base, uint32_t set, int depth, const std::function<uint32_t(uint32_t)>& word, const std::function<std::string(uint32_t)>& text, const std::function<std::string(uint32_t)>& statement)
++        {
++            const uint32_t n = word(set), list = word(set + 4);
++            for (uint32_t i = 0; i < n && i < 100 && depth < 8; i++)
++            {
++                const uint32_t h = word(list + i * 4), data = word(h);
++                const unsigned kind = PPC_LOAD_U8(h + 4);
++                std::fprintf(out, "%*s", 8 + depth * 2, "");
++                if (kind == 0) std::fprintf(out, "%s\n", text(data).c_str());
++                else if (kind == 1) { std::fprintf(out, "if%s\n", statement(word(data + 4)).c_str()); Set(out, base, word(data), depth + 1, word, text, statement); }
++                else if (kind == 2) { std::fprintf(out, "else\n"); Set(out, base, data, depth + 1, word, text, statement); }
++                else std::fprintf(out, "set%u %s =%s\n", kind, text(word(data)).c_str(), statement(word(data + 4)).c_str());
++            }
++        }
++    };
++    const uint32_t count = word(menu + 0xB4), items = word(menu + 0xB8), data = word(menu);
++    std::fprintf(out, "== %s %08X items %u\n", MenuName(base, menu), menu, count);
++    for (uint32_t at = 0; at < 0xBC; at += 4) std::fprintf(out, "%s%X:%08X", at % 32 ? " " : "\n   ", at, word(menu + at));
++    std::fprintf(out, "\n   data");
++    for (uint32_t at = 0; at < 0xB0; at += 4) std::fprintf(out, " %X:%08X", at, word(data + at));
++    std::fprintf(out, "\n");
++    for (uint32_t i = 0; i < count && i < 400; i++)
++    {
++        const uint32_t item = word(items + i * 4);
++        std::fprintf(out, "-- %u %08X '%s' rect %g %g %g %g align %08X type %u,%u text '%s'\n", i, item, text(word(item)).c_str(), real(item + 4), real(item + 8), real(item + 12), real(item + 16), word(item + 0x14),
++                     word(item + 0xB0), word(item + 0xB4), text(word(item + 0x138 - 0x14)).c_str());
++        std::fprintf(out, "   raw");
++        for (uint32_t at = 0x2C; at < 0x1D4; at += 4) if (word(item + at)) std::fprintf(out, " %X:%08X", at, word(item + at));
++        std::fprintf(out, "\n");
++        for (uint32_t h = 0; h < 9; h++)
++            if (const uint32_t set = word(item + 0x138 + h * 4)) { std::fprintf(out, "      handler %u\n", h); Walk::Set(out, base, set, 0, word, text, statement); }
++        for (uint32_t e = 0; e < 4; e++)
++            if (const uint32_t st = word(item + 0x198 + e * 4)) std::fprintf(out, "      %s:%s\n", e == 0 ? "visible" : e == 1 ? "disabled" : e == 2 ? "text" : "material", statement(st).c_str());
++    }
++    std::fclose(out);
++}
++
 +// MW2_TRACE_MENUS=1: each menu as it opens, and the text its items, keys and scripts hold.
 +static void TraceMenu(uint8_t* base, uint32_t menu)
 +{
 +    LOGI("menus: %s opens (%08X)", MenuName(base, menu), menu);
++    DumpItems(base, menu);
 +    if (!std::strstr(MenuName(base, menu), "eog")) return;
 +    FILE* out = std::fopen("menus.txt", "a");
 +    if (!out) return;
@@ -576,7 +665,7 @@ index ee1a7ee..a2aae47 100644
 +    const char* name = MenuName(base, PPC_LOAD_U32(T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4));
 +    if (static const bool trace = env::Flag("MW2_TRACE_MENUS"); trace)
 +        if (static const char* last = nullptr; last != name) { last = name; LOGI("menus: %s is in front", name ? name : "?"); }
-+    return SameName(name, "page_friends");
++    return SameName(name, "page_friends") || native_panel::Front(base);
 +}
 +
 +// X held for a second in the title's menus, outside a game, takes the invitation that stands (online/service.cpp tells of it).
@@ -627,6 +716,8 @@ index ee1a7ee..a2aae47 100644
      const uint32_t context = ctx.T_MENUS_OPEN_CONTEXT.u32;
      const uint32_t menu = ctx.T_MENUS_OPEN_MENU.u32;
 +    if (static const bool trace = env::Flag("MW2_TRACE_MENUS"); trace) TraceMenu(base, menu);
++    // The report of a player to a service that is gone: its row is "Manage friends" now (native_panel.cpp).
++    if (native_panel::Ready() && SameName(MenuName(base, menu), "popup_friend_report")) { friend_code_page::Open(); return; }
      if (SameName(MenuName(base, menu), T_SAFE_AREA_MENU) && PassOver(base))
      {
          if (const uint32_t instead = FindMenu(base, context, T_SAFE_AREA_NEXT))
@@ -655,14 +746,15 @@ index 3123ab0..6099870 100644
      void FreshProfile();
 diff --git a/runtime/friend_code_page.cpp b/runtime/friend_code_page.cpp
 new file mode 100644
-index 0000000..a7cd4e1
+index 0000000..666ea01
 --- /dev/null
 +++ b/runtime/friend_code_page.cpp
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,418 @@
 +// The page of friend codes (friend_code_page.h).
 +#include "friend_code_page.h"
 +#include "env.h"
 +#include "log.h"
++#include "native_panel.h"
 +#include "online/direct.h"
 +#include "online/service.h"
 +#include "toast.h"
@@ -671,18 +763,19 @@ index 0000000..a7cd4e1
 +#include <atomic>
 +#include <cctype>
 +#include <chrono>
++#include <map>
 +#include <mutex>
 +#include <string>
 +
 +namespace
 +{
 +    namespace direct = online::direct;
-+    constexpr uint16_t kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008, kStart = 0x0010, kBack = 0x0020, kA = 0x1000, kB = 0x2000, kX = 0x4000;
++    constexpr uint16_t kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008, kStart = 0x0010, kBack = 0x0020, kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000;
 +    constexpr char kKeys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 +    constexpr int kAcross = 9, kLetters = int(sizeof kKeys) - 1;
 +    constexpr size_t kCode = 20, kName = 15;
 +
-+    enum class View { List, Code, Name };
++    enum class View { List, Code, Name, Invite };
 +    enum { kAdd, kNameRow, kNew, kFirstFriend };
 +
 +    std::mutex g_lock;
@@ -692,7 +785,9 @@ index 0000000..a7cd4e1
 +    int g_focus = 0, g_key = 0;
 +    uint16_t g_held = 0;
 +    uint64_t g_version = 1;
-+    std::string g_typed, g_said, g_name, g_seen;
++    std::string g_typed, g_said, g_name, g_seen, g_from;
++    uint64_t g_fromId = 0;
++    std::map<uint64_t, bool> g_answered;   // the invitations shown, until they are gone
 +    std::chrono::steady_clock::time_point g_told{};
 +
 +    void Say(std::string text) { g_said = std::move(text); g_version++; }
@@ -702,6 +797,7 @@ index 0000000..a7cd4e1
 +        g_open = false;
 +        g_swallow = buttons != 0;
 +        g_version++;
++        native_panel::Hide();
 +        screen::Release(screen::Which::Codes);
 +    }
 +
@@ -792,8 +888,39 @@ index 0000000..a7cd4e1
 +    std::string Now(const std::vector<direct::Known>& friends)
 +    {
 +        std::string now = direct::MyCode() + char('0' + int(direct::Reachable()));
-+        for (const auto& one : friends) now += one.name + (one.here ? '+' : '-');
++        for (const auto& one : friends) now += one.name + (one.here ? '+' : one.release ? 'v' : '-');
 +        return now;
++    }
++}
++
++// An invitation that came: shown as one of the title's popups when it is at its menus, or as soon as it is back at them.
++static void LookForInvites()
++{
++    static uint32_t reads = 0;
++    if (++reads % 16 || !native_panel::Ready()) return;
++    auto* service = online::Get();
++    std::vector<online::Service::Here> here;
++    if (!service || !service->PlayersHere(here)) return;
++    std::lock_guard lock(g_lock);
++    for (auto it = g_answered.begin(); it != g_answered.end();)
++        it = std::any_of(here.begin(), here.end(), [&](const auto& one) { return one.id == it->first && one.invites; }) ? std::next(it) : g_answered.erase(it);
++    if (g_open && g_view == View::Invite)
++    {
++        if (!std::any_of(here.begin(), here.end(), [](const auto& one) { return one.id == g_fromId && one.invites; })) Shut(0);   // taken back, or gone
++        return;
++    }
++    if (g_open || !native_panel::InMenus()) return;
++    for (const auto& one : here)
++    {
++        if (!one.invites || g_answered.count(one.id) || !screen::Claim(screen::Which::Codes)) continue;
++        g_from = one.name;
++        g_fromId = one.id;
++        g_answered[one.id] = true;
++        g_open = true;
++        g_view = View::Invite;
++        g_sure = false;
++        Say("");
++        return;
 +    }
 +}
 +
@@ -813,10 +940,11 @@ index 0000000..a7cd4e1
 +    if (!g_open)
 +    {
 +        friends = friends && direct::Reachable() != direct::Reach::Off;
-+        if (friends && !g_was) Tell();
++        const bool native = native_panel::Ready();
++        if (friends && !g_was && !native) Tell();
 +        g_was = friends;
 +        if (g_swallow) { g_swallow = buttons != 0; return true; }
-+        if (!friends || !(pressed & kX) || !screen::Claim(screen::Which::Codes)) return false;
++        if (!friends || !(pressed & (native ? kY : kX)) || !screen::Claim(screen::Which::Codes)) return false;
 +        if (g_name.empty()) g_name = online::Inputs().name ? *online::Inputs().name : online::Inputs().profileName;
 +        g_open = true;
 +        g_view = View::List;
@@ -826,26 +954,142 @@ index 0000000..a7cd4e1
 +        LOGI("friends: the page of codes opens");
 +        return true;
 +    }
-+    if (!friends) { Shut(buttons); return true; }   // the title went elsewhere: into a game that was joined
++    if (native_panel::Ready() ? native_panel::Lost() : !friends) { Shut(buttons); return true; }   // the title went elsewhere: into a game that was joined
 +    if (!pressed) return true;
++    if (g_view == View::Invite)
++    {
++        if (pressed & (kA | kB)) Shut(buttons);
++        if (!(pressed & kA)) return true;
++        if (auto* service = online::Get()) service->AcceptLast();
++        return true;
++    }
 +    if (g_view == View::List) Listing(pressed, buttons);
 +    else Typing(pressed);
 +    return true;
 +}
 +
++// The page as one of the title's menus: its frame, fonts, colours and buttons.
++static void ShowNative()
++{
++    std::lock_guard lock(g_lock);
++    static uint64_t shown = 0;
++    static bool open = false;
++    if (!g_open || !native_panel::Ready()) { open = false; return; }
++    const auto friends = direct::Friends();
++    if (std::string now = Now(friends); now != g_seen) { g_seen = std::move(now); g_version++; }
++    if (open && shown == g_version) return;
++    open = true;
++    shown = g_version;
++    using namespace native_panel;
++    constexpr uint32_t kWhite = 0xFFFFFFFF, kDim = 0xB9C0B9FF, kGold = 0xFFC040FF, kInk = 0x101410FF, kBar = 0x8F9F86FF, kStripe = 0xFFFFFF0A, kKey = 0xFFFFFF14;
++    constexpr float kLeftSide = -254, kWideText = 508;
++    Page page;
++    const auto say = [&](std::string text, float x, float y, float width, uint32_t colour, float size = 0.375f, Side side = Side::Left, Font font = Font::Text) {
++        page.words.push_back({ std::move(text), x, y, width, size, font, side, colour });
++    };
++    const auto button = [&](const char* words, const char* glyph, float right) {
++        say(words, right - 170, 368, 146, kWhite, 0.375f, Side::Right);
++        say(glyph, right - 22, 368, 20, kWhite, 0.306f, Side::Middle);
++    };
++    if (g_view == View::Invite)
++    {
++        page.half = 150; page.top = 165; page.bottom = 285;
++        say("GAME INVITE", -150, 167, 300, kWhite, 0.5f, Side::Middle, Font::Title);
++        say(g_from, -150, 199, 300, kGold, 0.5f, Side::Middle);
++        say("wants you in their game", -150, 224, 300, kWhite, 0.375f, Side::Middle);
++        say("Accept", -34, 263, 60, kWhite, 0.375f, Side::Right); say("@PLATFORM_NAVBAR_BUTTON_FOCUSED_SELECTBUTTON", 28, 263, 20, kWhite, 0.306f, Side::Middle);
++        say("Decline", 52, 263, 66, kWhite, 0.375f, Side::Right); say("@PLATFORM_BACK_BUTTON", 122, 263, 20, kWhite, 0.306f, Side::Middle);
++    }
++    else if (g_view == View::List)
++    {
++        say("ADD FRIEND", -266, 22, 532, kWhite, 0.5f, Side::Middle, Font::Title);
++        const std::string code = direct::MyCode();
++        const direct::Reach reach = direct::Reachable();
++        say("Your friend code", kLeftSide, 50, kWideText, kDim);
++        say(!code.empty() ? code : reach == direct::Reach::Home ? "Still trying..." : "One moment...", kLeftSide, 72, kWideText, kGold, 0.55f);
++        say(reach == direct::Reach::Open    ? "Give it to a friend, or enter theirs. One of you is enough."
++            : reach == direct::Reach::Maybe ? "Your router is strict: give yours to your friend and enter theirs too."
++            : reach == direct::Reach::Home  ? "Your internet address was not found yet. You can still enter a friend's code."
++                                            : "Finding your address",
++            kLeftSide, 96, kWideText, kDim, 0.33f);
++        float top = 124;
++        const auto row = [&](std::string left, std::string right, bool chosen, uint32_t rightColour) {
++            page.fills.push_back({ -266, top, 532, 22, chosen ? kBar : kStripe });
++            say(std::move(left), kLeftSide, top + 1, 250, chosen ? kInk : kWhite);
++            say(std::move(right), 0, top + 1, 254, chosen ? kInk : rightColour, 0.375f, Side::Right);
++            top += 24;
++        };
++        row("Enter a friend's code", "", g_focus == kAdd, kDim);
++        row("Your name", g_name, g_focus == kNameRow, kDim);
++        row("Get a new code", "", g_focus == kNew, kDim);
++        top += 6;
++        say("Friends", kLeftSide, top, kWideText, kDim);
++        top += 22;
++        constexpr int kSeen = 5;
++        const int count = int(friends.size()), at = g_focus - kFirstFriend, first = std::clamp(at - kSeen + 1, 0, std::max(0, count - kSeen));
++        if (!count) say("Nobody yet. Players in your home show up by themselves.", kLeftSide, top, kWideText, kDim, 0.33f);
++        for (int i = first; i < std::min(count, first + kSeen); i++)
++            row(friends[i].name.empty() ? "New friend" : friends[i].name, friends[i].here ? "Online" : friends[i].release ? (friends[i].release > 0 ? "Newer version, update yours" : "Older version, needs an update") : friends[i].name.empty() ? "Waiting for them" : "Away",
++                i == at, friends[i].here || friends[i].release ? kGold : kDim);
++        say(g_said, kLeftSide, 340, kWideText, kGold, 0.33f);
++        button("Back", "@PLATFORM_BACK_BUTTON", 262);
++        button(g_focus >= kFirstFriend ? "Remove" : "Select", "@PLATFORM_NAVBAR_BUTTON_FOCUSED_SELECTBUTTON", 192);
++    }
++    else
++    {
++        const bool code = g_view == View::Code;
++        say(code ? "ENTER FRIEND CODE" : "YOUR NAME", -266, 22, 532, kWhite, 0.5f, Side::Middle, Font::Title);
++        if (!code) say(g_typed + "_", -266, 66, 532, kGold, 0.6f, Side::Middle);
++        for (size_t i = 0; code && i < kCode; i++)
++        {
++            const float x = -254 + float(i) * 23.5f + float(i / 5) * 12;
++            page.fills.push_back({ x, 62, 21.5f, 30, i == g_typed.size() ? 0xFFC04050 : kKey });
++            if (i < g_typed.size()) say(std::string(1, g_typed[i]), x, 67, 21.5f, kGold, 0.5f, Side::Middle);
++        }
++        constexpr float kStep = 54, kHigh = 46, kFirst = -kStep * kAcross / 2;
++        for (int i = 0; i < kLetters; i++)
++        {
++            const float x = kFirst + float(i % kAcross) * kStep, y = 112 + float(i / kAcross) * kHigh;
++            const bool chosen = i == g_key;
++            page.fills.push_back({ x + 2, y, kStep - 4, kHigh - 4, chosen ? kBar : kKey });
++            say(std::string(1, kKeys[i]), x + 2, y + 11, kStep - 4, chosen ? kInk : kWhite, 0.45f, Side::Middle);
++        }
++        say(g_said, -266, 312, 532, kGold, 0.375f, Side::Middle);
++        button("Back", "@PLATFORM_BACK_BUTTON", 262);
++        button("Done", "\x0e", 192);
++        button("Delete", "\x03", 122);
++        button("Type", "@PLATFORM_NAVBAR_BUTTON_FOCUSED_SELECTBUTTON", 44);
++    }
++    native_panel::Show(std::move(page));
++}
++
++void friend_code_page::Open()
++{
++    std::lock_guard lock(g_lock);
++    if (g_open || !native_panel::Ready() || direct::Reachable() == direct::Reach::Off || !screen::Claim(screen::Which::Codes)) return;
++    if (g_name.empty()) g_name = online::Inputs().name ? *online::Inputs().name : online::Inputs().profileName;
++    g_open = true;
++    g_view = View::List;
++    g_focus = direct::Friends().empty() ? int(kAdd) : int(kFirstFriend);
++    g_sure = false;
++    Say("");
++}
++
 +bool friend_code_page::Input(uint16_t buttons, bool friends)
 +{
++    LookForInvites();
 +    const bool taken = Take(buttons, friends);
++    ShowNative();
 +    // A run without a window, for a test, keeps the page's pictures all the same.
 +    static const bool unseen = env::Text("MW2_DUMP_FRAMES") && env::Text("MW2_WINDOW") && !env::Flag("MW2_WINDOW");
 +    static screen::Image kept;
-+    if (unseen && g_open) Picture(1080, kept);
++    if (unseen && g_open && !native_panel::Ready()) Picture(1080, kept);
 +    return taken;
 +}
 +
 +bool friend_code_page::Picture(uint32_t windowHeight, screen::Image& image)
 +{
-+    if (!screen::Drawn() || !g_open.load(std::memory_order_relaxed)) return false;
++    if (!screen::Drawn() || !g_open.load(std::memory_order_relaxed) || native_panel::Ready()) return false;
 +    std::lock_guard lock(g_lock);
 +    if (!g_open) return false;
 +    const auto friends = direct::Friends();
@@ -892,7 +1136,7 @@ index 0000000..a7cd4e1
 +            const screen::Colour colour = row(top, i == at);
 +            sheet.Text(Font::Entry, 28, top + 1, colour, friends[i].name.empty() ? "New friend" : friends[i].name);
 +            sheet.Text(Font::Entry, 330, top + 1, friends[i].here ? screen::kAmber : colour,
-+                       friends[i].here ? "Playing now" : friends[i].name.empty() ? "Waiting for them" : "Away");
++                       friends[i].here ? "Online" : friends[i].release ? (friends[i].release > 0 ? "Newer version, update yours" : "Older version, needs an update") : friends[i].name.empty() ? "Waiting for them" : "Away");
 +        }
 +        sheet.Text(Font::Small, 28, 398, screen::kAmber, g_said);
 +        sheet.Buttons(434, { { "A", g_focus >= kFirstFriend ? "Remove" : "Choose" }, { "B", "Back" } });
@@ -926,10 +1170,10 @@ index 0000000..a7cd4e1
 +}
 diff --git a/runtime/friend_code_page.h b/runtime/friend_code_page.h
 new file mode 100644
-index 0000000..577be61
+index 0000000..19a5f4e
 --- /dev/null
 +++ b/runtime/friend_code_page.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,17 @@
 +#pragma once
 +// Adding friends to play with (online/direct.h): over the title's own Friends page, where X opens it. The player's code to give
 +// away, a place to type a friend's, the player's name, and who has been added. Who is playing, inviting and joining stay with
@@ -942,6 +1186,8 @@ index 0000000..577be61
 +{
 +    // What the first controller holds, at every read of it, and whether the title's Friends page is in front. True when the title is not to see it.
 +    bool Input(uint16_t buttons, bool friends);
++    // Opens it from a row of the title's own menus, at the friends. On the title's thread; nothing where the page is not one of its menus.
++    void Open();
 +    // The page, for a window of this height. False while it is shut.
 +    bool Picture(uint32_t windowHeight, screen::Image& image);
 +}
@@ -966,18 +1212,28 @@ index 7991013..ee7877e 100644
          g.regMemTimeouts++;
          static uint32_t told = 0;
 diff --git a/runtime/gpu/d3d_hooks.cpp b/runtime/gpu/d3d_hooks.cpp
-index 917e75d..87ff5e8 100644
+index 917e75d..cd32f7f 100644
 --- a/runtime/gpu/d3d_hooks.cpp
 +++ b/runtime/gpu/d3d_hooks.cpp
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  // MW2's D3D9 is statically linked but not inlined: the engine reaches it
  // through ordinary function calls, and a few of them are hooked here.
  #include <ppc_recomp_shared.h>
 +#include "../tv_clock.h"
++#include "../platform.h"
  #include "../pacing_trace.h"
  #include "../stutters.h"
  #include "title.h"
-@@ -354,6 +355,14 @@ GUEST_HOOK(T_D3D_ArenaWait)
+@@ -307,6 +309,8 @@ GUEST_HOOK(T_D3D_Present)
+     if (pacing::On()) pacing::Note(pacing::kThreadTime, pacing::ThreadMicroseconds());
+     gpu::Presented();
+     stutters::TitlePresented();
++    static const bool times = env::Flag("MW2_THREAD_TIMES");
++    if (times) platform::ThreadTimes();
+ }
+ 
+ namespace
+@@ -354,6 +358,14 @@ GUEST_HOOK(T_D3D_ArenaWait)
      g_arenaWaitActive.store(false, std::memory_order_release);
  }
  
@@ -993,7 +1249,7 @@ index 917e75d..87ff5e8 100644
  // The title's wait for an occlusion query's count, made in the middle of a
  // frame with nothing more written to the ring: the count's draws would go
 diff --git a/runtime/gpu/gpu.cpp b/runtime/gpu/gpu.cpp
-index 9b458b1..7a718be 100644
+index 9b458b1..e1cb0a3 100644
 --- a/runtime/gpu/gpu.cpp
 +++ b/runtime/gpu/gpu.cpp
 @@ -1,5 +1,6 @@
@@ -1013,7 +1269,17 @@ index 9b458b1..7a718be 100644
  #include "blank_hold.h"
  #include "stream.h"
  #include "texture_replace.h"
-@@ -219,6 +223,23 @@ namespace
+@@ -183,7 +187,9 @@ namespace
+                 {
+                     stutters::Timed timed(stutters::kRingBatches);
+                     report::Timed spent(report::kExecuting);
++                    platform::Meter(true, 0);
+                     ExecuteRing(g.ring.base, g.ring.readIndex, g.ring.mask, available);
++                    platform::Meter(false, vk::renderer::DrawsSoFar());
+                 }
+                 g_inBatch.store(false, std::memory_order_release);
+                 gpu::stream::AfterBatch();
+@@ -219,6 +225,23 @@ namespace
              // held, and its frames come ten a second: a lap every 2 ms is
              // all it needs.
              if (idleLaps > 10 && away::WaitWhilePaused()) idleLaps = 0;
@@ -1037,7 +1303,7 @@ index 9b458b1..7a718be 100644
              std::this_thread::sleep_for(away::Dark() ? std::chrono::microseconds(2000) : std::chrono::microseconds(100));
          }
          g.consumerStopped = std::chrono::steady_clock::now();
-@@ -270,7 +291,9 @@ namespace
+@@ -270,7 +293,9 @@ namespace
              // After a stall, resume from now rather than firing once for every
              // blank that went by: the title reads a heartbeat, not a tick count.
              const auto blank = period();
@@ -1144,10 +1410,17 @@ index 12855e2..b2a1947 100644
      // not fault on a read-only page, it fails the call (EFAULT, ERROR_NOACCESS). File reads
      // and received packets go through a buffer of the runtime's own and are
 diff --git a/runtime/gpu/stream.cpp b/runtime/gpu/stream.cpp
-index ed15682..63c7838 100644
+index ed15682..6fe0edd 100644
 --- a/runtime/gpu/stream.cpp
 +++ b/runtime/gpu/stream.cpp
-@@ -380,6 +380,8 @@ namespace
+@@ -1,5 +1,6 @@
+ // A stretch of the command stream kept in a file and played back (stream.h).
+ #include "stream.h"
++#include "../platform.h"
+ #include "stream_format.h"
+ #include <ppc_config.h>
+ #include "title.h"
+@@ -380,6 +381,8 @@ namespace
      {
  #ifdef _WIN32
          const bool held = SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR(1) << processor) != 0;
@@ -1156,8 +1429,53 @@ index ed15682..63c7838 100644
  #else
          cpu_set_t set;
          CPU_ZERO(&set);
+@@ -534,13 +537,14 @@ void gpu::stream::Replay()
+     std::vector<uint8_t> written(kGuestPages, 0);
+     std::vector<uint8_t> body;
+     double best[2] = { 0, 0 };
++    uint64_t leastCounts[2] = { 0, 0 }, leastDraws = 1;
+     bool whole = true;
+ 
+     for (uint32_t pass = 1; pass <= passes && whole && Running(); pass++)
+     {
+         whole = Seek(file, int64_t(sizeof header));
+         bool started = false, ended = false;
+-        uint64_t processor = 0, wall = 0, batches = 0;
++        uint64_t processor = 0, wall = 0, batches = 0, counts[2] = { 0, 0 }, before[2], after[2];
+         const uint64_t firstSwap = SwapsParsed(), firstDraw = DrawPackets();
+         while (whole && !ended && Running())
+         {
+@@ -645,7 +649,10 @@ void gpu::stream::Replay()
+                 DeliverOcclusionQueries();
+                 const auto wallFrom = std::chrono::steady_clock::now();
+                 const uint64_t from = ThreadNanoseconds();
++                const bool counted = platform::SelfCounts(before);
+                 ExecuteRing(batch.base, batch.readIndex, batch.mask, batch.dwords);
++                if (counted && platform::SelfCounts(after))
++                    for (int i = 0; i < 2; i++) counts[i] += after[i] - before[i];
+                 processor += ThreadNanoseconds() - from;
+                 wall += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - wallFrom).count());
+@@ -672,6 +679,7 @@ void gpu::stream::Replay()
+              " in the stream, %.3f ms a frame and %.4f us a draw (%.1f ms by the wall clock)",
+              pass, passes, (unsigned long long)frames, (unsigned long long)draws, (unsigned long long)batches,
+              double(processor) / 1e6, perFrame, perDraw, double(wall) / 1e6);
++        if (pass > 1 && counts[1] && (!leastCounts[1] || counts[1] < leastCounts[1])) { leastCounts[0] = counts[0]; leastCounts[1] = counts[1]; leastDraws = draws; }
+         if (pass > 1 && (best[0] == 0 || perDraw < best[1]))
+         {
+             best[0] = perFrame;
+@@ -679,7 +687,8 @@ void gpu::stream::Replay()
+         }
+     }
+     if (best[0] > 0)
+-        LOGI("replay: the least of the passes after the first: %.3f ms a frame, %.4f us a draw", best[0], best[1]);
++        LOGI("replay: the least of the passes after the first: %.3f ms a frame, %.4f us a draw, %.0f instructions and %.0f cycles a draw", best[0], best[1],
++             double(leastCounts[0]) / leastDraws, double(leastCounts[1]) / leastDraws);
+     SetReplaying(false);
+     std::fclose(file);
+ }
 diff --git a/runtime/gpu/texture.cpp b/runtime/gpu/texture.cpp
-index 3aef7f8..e6bdcd0 100644
+index 3aef7f8..409c438 100644
 --- a/runtime/gpu/texture.cpp
 +++ b/runtime/gpu/texture.cpp
 @@ -1,5 +1,8 @@
@@ -1169,7 +1487,7 @@ index 3aef7f8..e6bdcd0 100644
  #include <algorithm>
  #include <cstdlib>
  #include <cstring>
-@@ -435,6 +438,27 @@ gpu::TextureExtents gpu::ExtentsOf(const TextureFetch& fetch)
+@@ -435,8 +438,29 @@ gpu::TextureExtents gpu::ExtentsOf(const TextureFetch& fetch)
      return out;
  }
  
@@ -1195,13 +1513,16 @@ index 3aef7f8..e6bdcd0 100644
 +}
 +
  gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base,
-                                   const uint8_t* mips)
+-                                  const uint8_t* mips)
++                                  const uint8_t* mips, bool shapeOnly)
  {
-@@ -465,11 +489,15 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
+     TextureData out;
+     const TextureFormatInfo info = TextureFormatOf(fetch.Format());
+@@ -465,13 +489,18 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
      // A cube map uploads all six faces as an array and a volume all of its
      // slices as a 3D image; a stacked 2D texture uploads its first slice.
      out.volume = fetch.Dimension() == TextureDimension::D3;
-+    out.bytes.swap(t_spare);   // the last one's memory, given back (Reuse): a fresh allocation is pages to fault in
++    if (!shapeOnly) out.bytes.swap(t_spare);   // the last one's memory, given back (Reuse): a fresh allocation is pages to fault in
 +    out.bytes.clear();
      out.layers = fetch.Dimension() == TextureDimension::Cube ? 6
                 : out.volume                                  ? fetch.Depth()
@@ -1212,8 +1533,26 @@ index 3aef7f8..e6bdcd0 100644
 +    const uint32_t unit = endian == TextureEndian::None ? 1 : endian == TextureEndian::k8in16 ? 2 : 4;
      const uint32_t bytesPerBlockLog2 = Log2Ceil(bytesPerBlock);
      const uint32_t packedLevel = PackedLevelOf(fetch);
++    size_t total = 0;
      for (uint32_t level = 0; level <= maxLevel; level++)
-@@ -497,6 +525,14 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
+     {
+         TextureData::Level l;
+@@ -481,10 +510,12 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
+         l.blocksWide = (l.width + info.blockWidth - 1) / info.blockWidth;
+         l.blocksHigh = (l.height + info.blockHeight - 1) / info.blockHeight;
+         l.layers = out.volume ? l.depth : out.layers;
+-        l.offset = (out.bytes.size() + 15) & ~size_t(15);
++        l.offset = (total + 15) & ~size_t(15);
+         l.size = size_t(l.blocksWide) * l.blocksHigh * bytesPerBlock * l.layers;
+-        out.bytes.resize(l.offset + l.size, 0);
++        total = l.offset + l.size;
+         out.levels.push_back(l);
++        if (shapeOnly) continue;
++        out.bytes.resize(total, 0);
+         if (level == 0 && !readBase) continue;
+ 
+         // Level 0 is the base; a level in the packed tail is read from the
+@@ -497,6 +528,14 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
          if (level >= packedLevel) PackedOffset(fetch, info, level, ox, oy, oz);
  
          const size_t rowBytes = size_t(l.blocksWide) * bytesPerBlock;
@@ -1228,7 +1567,7 @@ index 3aef7f8..e6bdcd0 100644
          for (uint32_t layer = 0; layer < l.layers; layer++)
          {
              for (uint32_t by = 0; by < l.blocksHigh; by++)
-@@ -518,7 +554,39 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
+@@ -518,7 +557,39 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
                  // and one fixed-size copy a run instead of a call a block.
                  const uint32_t run = bytesPerBlock == 1 ? 8 : std::max(1u, std::min(8u, 16u / bytesPerBlock));
                  const uint32_t runBytes = run * bytesPerBlock;
@@ -1269,12 +1608,13 @@ index 3aef7f8..e6bdcd0 100644
                  {
                      const uint32_t sx = bx + ox;
                      // A volume addresses all three coordinates at once; there is no
-@@ -545,14 +613,11 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
+@@ -545,14 +616,12 @@ gpu::TextureData gpu::ReadTexture(const TextureFetch& fetch, const uint8_t* base
                  }
              }
          }
 +        if (!swapped && bytesPerBlock >= unit) SwapEndian(out.bytes.data() + l.offset, l.size, endian);
      }
++    if (shapeOnly) { out.planned = total; out.ok = true; return out; }
      // The swap is within each block, and a block is a whole number of the
      // units it swaps -- so one pass over the copy does every block alike. A
      // block smaller than the unit has always been left as it is.
@@ -1286,18 +1626,30 @@ index 3aef7f8..e6bdcd0 100644
  
      out.ok = true;
 diff --git a/runtime/gpu/texture.h b/runtime/gpu/texture.h
-index 59197e2..c257e74 100644
+index 59197e2..940c2a7 100644
 --- a/runtime/gpu/texture.h
 +++ b/runtime/gpu/texture.h
-@@ -209,6 +209,8 @@ namespace gpu
+@@ -203,14 +203,19 @@ namespace gpu
+         // constant says so, or when the base was not read at all.
+         uint32_t minLevel = 0;
+         std::vector<uint8_t> bytes;
++        // Of a texture asked for its shape alone (ShapeOnly): how many bytes a read of it gives, with `bytes` empty.
++        size_t planned = 0;
+     };
+     // `base` and `mips` are the host addresses of the two ranges ExtentsOf
+     // names; the fetch constant holds *physical* addresses, which are not
      // addresses in the runtime's flat space, so resolving them is the caller's
      // job (`kernel::FromPhysical`). A null `mips` reads the base level alone,
      // and a null `base` leaves level 0 zero.
 +    // The memory of one read before and done with, for this thread's next.
 +    void Reuse(TextureData& data);
++    // `shapeOnly` reads nothing: every field but `bytes`, and `planned`. Not for DXT3A, whose shape is the unpacked one.
      TextureData ReadTexture(const TextureFetch& fetch, const uint8_t* base,
-                             const uint8_t* mips = nullptr);
+-                            const uint8_t* mips = nullptr);
++                            const uint8_t* mips = nullptr, bool shapeOnly = false);
  
+     // Part of a texture, for one the title rewrites a little of every frame
+     // (MW2's model lighting volume: 2 MB, a few pages a frame): a box of the
 diff --git a/runtime/gpu/texture_replace.cpp b/runtime/gpu/texture_replace.cpp
 index 899ca54..b22037a 100644
 --- a/runtime/gpu/texture_replace.cpp
@@ -2197,10 +2549,18 @@ index fe1a49f..c644d17 100644
              LOGW("vulkan: no surface (%s)", SDL_GetError());
              return false;
 diff --git a/runtime/gpu/vulkan/renderer.cpp b/runtime/gpu/vulkan/renderer.cpp
-index 69e97d5..6ac1076 100644
+index 69e97d5..2eecd36 100644
 --- a/runtime/gpu/vulkan/renderer.cpp
 +++ b/runtime/gpu/vulkan/renderer.cpp
-@@ -445,7 +445,7 @@ bool vk::renderer::Initialise()
+@@ -23,6 +23,7 @@ void vk::renderer::FlashSeen(const char*) {}
+ uint64_t vk::renderer::CompletedSubmission() { return 0; }
+ void vk::renderer::BeforeStreamWrite(uint32_t, uint32_t) {}
+ void vk::renderer::BeforeCompletion() {}
++uint64_t vk::renderer::DrawsSoFar() { return 0; }
+ void vk::renderer::Idle() {}
+ void vk::renderer::SubmitAwaitedQueries() {}
+ void vk::renderer::PipelineWork(uint32_t& asked, uint32_t& built, uint64_t& longestBuildingMs)
+@@ -445,7 +446,7 @@ bool vk::renderer::Initialise()
      {
          VkPhysicalDeviceProperties properties{};
          vkGetPhysicalDeviceProperties(g.physical, &properties);
@@ -2209,6 +2569,18 @@ index 69e97d5..6ac1076 100644
          g.scale = vk::shaders::Scale(g.physical, asked);
          const render::Size frame = render::Frame();
          g.presentWidth = frame.width * g.scale;
+diff --git a/runtime/gpu/vulkan/renderer.h b/runtime/gpu/vulkan/renderer.h
+index b0b7cc9..b6b758f 100644
+--- a/runtime/gpu/vulkan/renderer.h
++++ b/runtime/gpu/vulkan/renderer.h
+@@ -181,6 +181,7 @@ namespace vk::renderer
+     // read of guest memory owed to the draws so far is made now
+     // (vk::textures::EndSegment), and nothing read later reaches them.
+     void BeforeCompletion();
++    uint64_t DrawsSoFar();   // this run's
+ 
+     // The ring consumer has nothing to read: what is queued for the recorder
+     // thread is made now rather than left to gather (recorder.h).
 diff --git a/runtime/gpu/vulkan/renderer_arena.cpp b/runtime/gpu/vulkan/renderer_arena.cpp
 index 9240a93..b9d9af6 100644
 --- a/runtime/gpu/vulkan/renderer_arena.cpp
@@ -2263,7 +2635,7 @@ index d5ebb4d..6c38604 100644
      // A draw the slot's share has no room for is not dropped: what the frame
      // has recorded so far is submitted and the draw made again in the next
 diff --git a/runtime/gpu/vulkan/renderer_frame.cpp b/runtime/gpu/vulkan/renderer_frame.cpp
-index 9e879c7..681db52 100644
+index 9e879c7..291f862 100644
 --- a/runtime/gpu/vulkan/renderer_frame.cpp
 +++ b/runtime/gpu/vulkan/renderer_frame.cpp
 @@ -1,5 +1,7 @@
@@ -2340,9 +2712,16 @@ index 9e879c7..681db52 100644
          g.presentIndex = (g.presentIndex + 1) % kPresentImages;
          ExamineFrame(worldDrawn, plan);
          const uint32_t width = g.presentWidth, height = g.presentHeight;
-@@ -849,7 +887,7 @@ void vk::renderer::BeforeCompletion()
+@@ -845,11 +883,14 @@ void vk::renderer::BeforeStreamWrite(uint32_t physical, uint32_t size)
+     g.streamWriteSegments++;
+ }
+ 
++uint64_t vk::renderer::DrawsSoFar() { return g.draws; }
++
+ void vk::renderer::BeforeCompletion()
  {
      g.completions++;
++    vk::textures::FinishReads();
      if (!g.device || !g.recording || !g.segmentDraws) return;
 -    CloseSegment();
 +    SendSoFar();
@@ -2642,19 +3021,73 @@ index ac06534..79aa390 100644
          DPdx = 207, DPdy = 208,
          ConvertFToU = 109, ConvertFToS = 110, ConvertSToF = 111,
 diff --git a/runtime/gpu/vulkan/texture_cache.cpp b/runtime/gpu/vulkan/texture_cache.cpp
-index 218c873..f81550d 100644
+index 218c873..515539a 100644
 --- a/runtime/gpu/vulkan/texture_cache.cpp
 +++ b/runtime/gpu/vulkan/texture_cache.cpp
-@@ -419,6 +419,8 @@ namespace
+@@ -66,6 +66,7 @@ uint64_t vk::textures::LiveBytes() { return 0; }
+ uint64_t vk::textures::Budget() { return 0; }
+ void vk::textures::SetBudget(uint64_t) {}
+ void vk::textures::MemoryWritten(uint32_t, uint32_t) {}
++void vk::textures::FinishReads() {}
+ uint64_t vk::textures::Epoch() { return 0; }
+ uint32_t vk::textures::NameOf(uint64_t) { return 0; }
+ void vk::textures::Rebind(uint64_t) {}
+@@ -269,6 +270,11 @@ namespace
+         // The frame it last became the image of another fetch constant with
+         // the same bytes (TakeHeld): once a frame at most.
+         uint64_t takenFrame = ~uint64_t(0);
++        // Its bytes, signature and emptiness are still being worked out by a helper (FinishReads).
++        bool arriving = false;
++        // Three words of its base as signed (HintOf), or zero where they are not known: most textures of the same shape differ
++        // in them, which saves signing all of one to find that out.
++        uint64_t hint = 0;
+     };
+ 
+     // Sixteen frames is a quarter of a second at sixty: long enough to be cheap,
+@@ -419,6 +425,9 @@ namespace
          // addresses (ShapeOf): what an image held of the same bytes at
          // another address is found by.
          std::unordered_multimap<std::array<uint32_t, 6>, uint64_t, WordsHash> byShape;
 +        uint64_t signedBytes = 0;
++        uint64_t partsUnsigned = 0;
 +        uint64_t newNanos[4] = {}, newCount = 0;   // a new texture's: finding, reading, making and staging, the rest
          // In front of byFetch, which was 3.6% of the ring consumer on its own:
          // a segment asks for the same few hundred constants over and over, so
          // most lookups are answered here by one multiply and a compare of the
-@@ -1282,6 +1284,7 @@ namespace
+@@ -796,14 +805,16 @@ namespace
+         return into->mapped + offset;
+     }
+ 
++    // `later`, where given, takes the place the bytes go instead of the bytes: they are to be there before the segment ends.
+     bool RecordUpload(UploadSlot& slot, Image& image, const uint8_t* bytes, size_t size,
+-                      const char** error)
++                      const char** error, uint8_t** later = nullptr)
+     {
+         VkBuffer buffer = VK_NULL_HANDLE;
+         VkDeviceSize offset = 0;
+         uint8_t* staged = StagingFor(slot, size, buffer, offset, error);
+         if (!staged) return false;
+-        std::memcpy(staged, bytes, size);
++        if (later) *later = staged;
++        else std::memcpy(staged, bytes, size);
+         RecordCopy(slot.commands[slot.segment], image, buffer, offset);
+         g.uploadsBatched++;
+         return true;
+@@ -848,11 +859,11 @@ namespace
+         image.writtenPages.clear();
+     }
+ 
+-    bool StageInto(Image& image, const uint8_t* bytes, size_t size, const char** error)
++    bool StageInto(Image& image, const uint8_t* bytes, size_t size, const char** error, uint8_t** later = nullptr)
+     {
+         image.staged++;
+         NoteStaged(image);
+-        if (g.open) return RecordUpload(*g.open, image, bytes, size, error);
++        if (g.open) return RecordUpload(*g.open, image, bytes, size, error, later);
+ 
+         StagingBuffer staging;
+         if (!MakeStaging(staging, size)) return Fail("no staging buffer", error);
+@@ -1282,6 +1293,7 @@ namespace
          const uint64_t signature = SignatureOf(base, bytes);
          g.signNanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                      std::chrono::steady_clock::now() - started).count());
@@ -2662,7 +3095,16 @@ index 218c873..f81550d 100644
          return signature;
      }
  
-@@ -1305,7 +1308,14 @@ namespace
+@@ -1292,7 +1304,7 @@ namespace
+     uint64_t UploadOne(const gpu::TextureData& data, uint32_t xenosFormat, uint64_t samplerKey,
+                        uint32_t swizzle, bool oneDimensional, const char** error,
+                        uint64_t signature = 0, size_t sourceBytes = 0, bool linearise = false,
+-                       const gpu::TextureData* replacement = nullptr)
++                       const gpu::TextureData* replacement = nullptr, uint8_t** later = nullptr)
+     {
+         if (!g.device) { if (error) *error = "no device"; return vk::textures::kNone; }
+ 
+@@ -1305,7 +1317,14 @@ namespace
  
          gpu::TextureData& decompressed = DecodeScratch();
          const gpu::TextureData* pData = &data;
@@ -2678,7 +3120,272 @@ index 218c873..f81550d 100644
          {
              // RGBA8 whatever the title's format is, and linearised only where
              // the title's own bytes would have been: where its format has an
-@@ -2663,10 +2673,8 @@ namespace
+@@ -1371,7 +1390,7 @@ namespace
+         image.bytesPerBlock = pData->bytesPerBlock;
+         image.blockWidth = pData->expanded ? 1 : info.blockWidth;
+         image.blockHeight = pData->expanded ? 1 : info.blockHeight;
+-        image.bytes = pData->bytes.size();
++        image.bytes = later ? pData->planned : pData->bytes.size();
+         image.levels = pData->levels;
+ 
+         // The sampler and the id before the image: once its upload is
+@@ -1391,7 +1410,7 @@ namespace
+             return vk::textures::kNone;
+         }
+         if (!MakeImage(image, error) ||
+-            !StageInto(image, pData->bytes.data(), pData->bytes.size(), error))
++            !StageInto(image, pData->bytes.data(), size_t(image.bytes), error, later))
+         {
+             DestroyImage(image);
+             g.freeIds.push_back(id);
+@@ -1407,6 +1426,8 @@ namespace
+     // The threads that read textures again at a segment's end, joined before
+     // the device goes (PrepareAll).
+     void StopReaders();
++    void StopHelpers();
++    void FinishFresh();
+ 
+     // The one set every draw samples through (bindings.h).
+     bool MakeBindlessSet()
+@@ -1533,6 +1554,7 @@ void vk::textures::Shutdown()
+ {
+     if (!g.device) return;
+     StopReaders();
++    StopHelpers();
+     vkDeviceWaitIdle(g.device);
+     if (g.spanLooks)
+         LOGI("textures: the images' spans were checked at %llu walks: %llu found out of date",
+@@ -1795,9 +1817,14 @@ namespace
+     // texture, not the padded source extent: the padding of a small texture is
+     // legitimately untouched. An image that becomes empty is queued to be read
+     // again at the end of its segment.
++    void NoteEmptiness(Image& image, uint8_t empty);
+     void NoteEmptiness(Image& image, const gpu::TextureData& data, uint8_t empty)
+     {
+-        if ((!image.address && !image.mipAddress) || data.bytes.empty()) return;
++        if (!data.bytes.empty()) NoteEmptiness(image, empty);
++    }
++    void NoteEmptiness(Image& image, uint8_t empty)
++    {
++        if (!image.address && !image.mipAddress) return;
+         if (empty <= 25) { image.fromAnEmptyBlock = false; return; }
+         if (empty <= 60) return;
+         if (!image.fromAnEmptyBlock && g.emptyThisSegment.size() < 64)
+@@ -2216,6 +2243,153 @@ namespace
+         flush();
+     }
+ 
++    // New textures read by helpers. What a draw needs of one at once is its image and its place in the set; its bytes only have to be
++    // staged when the segment's commands go. So Upload records the copy and leaves the reading, untiling, signing and copying to
++    // these threads, and the segment's end waits for them (FinishReads), as does all that asks for one's signature sooner. A
++    // turn that shows a hundred new textures cost the consumer 10 ms on the PS5, most of it this work.
++    // MW2_TEXTURE_HELPERS=<n>: how many (2); 0 does it all on the consumer, as before.
++    struct Fresh
++    {
++        uint64_t id = 0;
++        gpu::TextureFetch fetch;
++        const uint8_t* base = nullptr; const uint8_t* mips = nullptr;
++        size_t baseBytes = 0, mipBytes = 0, bytes = 0;
++        uint8_t* into = nullptr;
++        bool sign = false, ok = false;
++        uint64_t signature = 0;
++        uint8_t empty = 0;
++    };
++    struct Helpers
++    {
++        static constexpr uint32_t kRoom = 256;
++        Fresh jobs[kRoom];
++        // Counts that only rise; a job's place is its count modulo kRoom. `settled` is the consumer's alone.
++        std::atomic<uint32_t> handed{ 0 }, taken{ 0 }, finished{ 0 }, asleep{ 0 };
++        uint32_t settled = 0;
++        std::mutex lock;
++        std::condition_variable work;
++        std::vector<std::thread> threads;
++        bool stopping = false;
++        uint64_t total = 0, byConsumer = 0, waits = 0, waitNanos = 0, checked = 0, wrong = 0;
++    };
++    Helpers helpers;
++
++    size_t HelperThreads()
++    {
++        static const size_t threads = size_t(std::min<uint64_t>(env::Number("MW2_TEXTURE_HELPERS", 2), 6));
++        return threads;
++    }
++
++    void ReadFresh(Fresh& job)
++    {
++        gpu::TextureData data = gpu::ReadTexture(job.fetch, job.base, job.mips);
++        job.ok = data.ok && data.bytes.size() == job.bytes;
++        if (job.ok)
++        {
++            std::memcpy(job.into, data.bytes.data(), job.bytes);
++            job.empty = EmptyPercent(data.bytes.data(), data.bytes.size());
++        }
++        else std::memset(job.into, 0, job.bytes);
++        if (job.sign) job.signature = SignRanges(job.base, job.baseBytes, job.mips, job.mipBytes);
++        gpu::Reuse(data);
++    }
++
++    bool TakeFresh()
++    {
++        uint32_t at = helpers.taken.load(std::memory_order_relaxed);
++        do
++        {
++            if (at == helpers.handed.load(std::memory_order_seq_cst)) return false;
++        } while (!helpers.taken.compare_exchange_weak(at, at + 1, std::memory_order_acq_rel));
++        ReadFresh(helpers.jobs[at % Helpers::kRoom]);
++        helpers.finished.fetch_add(1, std::memory_order_release);
++        return true;
++    }
++
++    void RunHelper()
++    {
++        crash::RegisterThread("texture helper");
++        platform::SetThreadAffinity(platform::ThreadAffinityRole::PerformanceCore);
++        for (;;)
++        {
++            while (TakeFresh()) {}
++            std::unique_lock lock(helpers.lock);
++            helpers.asleep.fetch_add(1, std::memory_order_seq_cst);
++            helpers.work.wait(lock, [] { return helpers.stopping || helpers.taken.load(std::memory_order_seq_cst) !=
++                                                                        helpers.handed.load(std::memory_order_seq_cst); });
++            helpers.asleep.fetch_sub(1, std::memory_order_seq_cst);
++            if (helpers.stopping) return;
++        }
++    }
++
++    // Every new texture handed over is staged, and its image told what was found of it.
++    void FinishFresh()
++    {
++        const uint32_t handed = helpers.handed.load(std::memory_order_relaxed);
++        if (helpers.settled == handed) return;
++        while (TakeFresh()) helpers.byConsumer++;
++        if (helpers.finished.load(std::memory_order_acquire) != handed)
++        {
++            helpers.waits++;
++            const auto from = std::chrono::steady_clock::now();
++            for (uint32_t turn = 0; helpers.finished.load(std::memory_order_acquire) != handed; turn++)
++                if (turn > 2000) std::this_thread::yield();
++            helpers.waitNanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                              std::chrono::steady_clock::now() - from).count());
++        }
++        for (; helpers.settled != handed; helpers.settled++)
++        {
++            const Fresh& job = helpers.jobs[helpers.settled % Helpers::kRoom];
++            Image& image = g.images[size_t(job.id - 1)];
++            image.arriving = false;
++            // MW2_TEXTURE_HELPERS_CHECK=1 (diagnostics): what they staged against a read made here and now.
++            static const bool check = diag::Flag("MW2_TEXTURE_HELPERS_CHECK");
++            if (check && job.ok)
++            {
++                const gpu::TextureData again = gpu::ReadTexture(job.fetch, job.base, job.mips);
++                helpers.checked++;
++                if (again.bytes.size() != job.bytes || std::memcmp(again.bytes.data(), job.into, job.bytes)) helpers.wrong++;
++            }
++            if (job.sign) image.signature = job.signature;
++            if (job.ok) NoteEmptiness(image, job.empty);
++        }
++    }
++
++    void HandOver(const Fresh& job)
++    {
++        if (helpers.threads.empty())
++            for (size_t i = 0; i < HelperThreads(); i++) helpers.threads.emplace_back(RunHelper);
++        const uint32_t at = helpers.handed.load(std::memory_order_relaxed);
++        helpers.jobs[at % Helpers::kRoom] = job;
++        g.images[size_t(job.id - 1)].arriving = true;
++        helpers.handed.store(at + 1, std::memory_order_seq_cst);
++        helpers.total++;
++        if (helpers.asleep.load(std::memory_order_seq_cst))
++        {
++            { std::lock_guard lock(helpers.lock); }
++            helpers.work.notify_one();
++        }
++    }
++
++    void StopHelpers()
++    {
++        FinishFresh();
++        { std::lock_guard lock(helpers.lock); helpers.stopping = true; }
++        helpers.work.notify_all();
++        for (std::thread& thread : helpers.threads) thread.join();
++        helpers.threads.clear();
++        helpers.stopping = false;
++    }
++
++    // Three words of a base, never zero.
++    uint64_t HintOf(const uint8_t* base, size_t bytes)
++    {
++        if (!base || bytes < 24) return 0;
++        uint64_t a, b, c;
++        std::memcpy(&a, base, 8); std::memcpy(&b, base + (bytes / 2 & ~size_t(7)), 8); std::memcpy(&c, base + bytes - 8, 8);
++        return (a * 0x9E3779B97F4A7C15ull ^ std::rotl(b * 0x100000001B3ull, 21) ^ std::rotl(c, 43)) | 1;
++    }
++
+     // The fetch constant is unchanged when only the bytes are, so the cache would
+     // otherwise hand back the upload taken the first time the texture was bound.
+     void RefreshIfChanged(uint64_t id)
+@@ -2260,12 +2434,34 @@ namespace
+         }
+         // Watched, and written since: due now, whatever the schedule says.
+         if (!image->watchStamp && g.frame - image->checkedFrame < image->signPeriod) return;
++        if (image->arriving) FinishFresh();
+         image->checkedFrame = g.frame;
+         g.resigned++;
+         stutters::Timed timed(stutters::kRefreshedTextures);
+         report::Timed spent(report::kTextures);
+ 
+         image->watchStamp = TrackImage(*image);
++        // The pages written are known, and few: they are read again without signing all of it first to learn that it changed.
++        // Two megabytes were, every frame, of Modern Warfare 3's model lighting volume. Its signature is then one no bytes have
++        // been seen to give, so nothing takes it for another texture's image. MW2_TEXTURE_SIGN_PARTS=1 signs it as before.
++        static const bool signParts = env::Flag("MW2_TEXTURE_SIGN_PARTS");
++        if (!signParts && atBind && image->watchStamp && image->rewritten && !image->restageDue)
++            if (std::vector<gpu::TextureBox> boxes = BoxesToRead(*image); !boxes.empty())
++            {
++                Reread job(id, *image);
++                job.boxes = std::move(boxes);
++                PrepareAll(&job, 1);
++                if (Restage(job))
++                {
++                    static uint64_t made = 0;
++                    image->signature = ++made * 0x9E3779B97F4A7C15ull;
++                    image->hint = 0;
++                    image->signPeriod = 1;
++                    g.refreshed++;
++                    g.partsUnsigned++;
++                    return;
++                }
++            }
+         const uint64_t now = SignImage(*image, true);
+         if (now == image->signature)
+         {
+@@ -2307,6 +2503,7 @@ namespace
+         PrepareAll(&job, 1);
+         if (!Restage(job)) return;
+         image->signature = now;
++        image->hint = 0;
+         g.refreshed++;
+         NoteEmptiness(*image, job.data, job.empty);
+     }
+@@ -2334,6 +2531,8 @@ void vk::textures::SetBudget(uint64_t bytes)
+     g.budget = std::max(bytes, floor);
+ }
+ 
++void vk::textures::FinishReads() { FinishFresh(); }
++
+ void vk::textures::MemoryWritten(uint32_t physicalAddress, uint32_t size)
+ {
+     g.epoch++;
+@@ -2499,6 +2698,7 @@ namespace
+ 
+ void vk::textures::NewFrame()
+ {
++    FinishFresh();
+     // The frame ending is the one after the late reads of the frame before:
+     // bound in it, or not.
+     size_t kept = 0;
+@@ -2663,10 +2863,9 @@ namespace
          static const bool on =
              !env::Text("MW2_TEXTURE_SAME_BYTES") || env::Flag("MW2_TEXTURE_SAME_BYTES");
          if (!on || !base || !extents.baseBytes) return 0;
@@ -2687,16 +3394,20 @@ index 218c873..f81550d 100644
 -        {
 -            const uint64_t id = held->second;
 +        const auto shape = ShapeOf(content);
++        const uint64_t hint = HintOf(base, extents.baseBytes);
 +        const auto take = [&](uint64_t id) -> uint64_t {
              Image& image = g.images[size_t(id - 1)];
              // The ranges a read of this fetch constant would take: the
              // image's, for one of the same shape.
-@@ -2674,15 +2682,15 @@ namespace
+@@ -2674,15 +2873,18 @@ namespace
              if (!image.image || image.borrowed || image.orphaned || image.pinned || image.skin ||
                  image.restageDue || image.takenFrame == g.frame ||
                  image.sourceBytes != extents.baseBytes || image.mipBytes != mipBytes)
 -                continue;
 +                return 0;
++            static const bool hints = !env::Text("MW2_TEXTURE_HINTS") || env::Flag("MW2_TEXTURE_HINTS");
++            if (hints && image.hint && image.hint != hint) return 0;
++            if (image.arriving) FinishFresh();
              if (sign.baseBytes != extents.baseBytes || sign.mipBytes != mipBytes)
                  sign = { extents.baseBytes, mipBytes,
                           SignRanges(base, extents.baseBytes, mips, mipBytes) };
@@ -2710,7 +3421,7 @@ index 218c873..f81550d 100644
              image.names.assign(1, key);
              image.content = content;
              image.address = extents.baseAddress;
-@@ -2704,6 +2712,13 @@ namespace
+@@ -2704,6 +2906,13 @@ namespace
              g.sameBytes++;
              g.sameBytesSize += image.bytes;
              return g.byFetch[key] = id | (uint64_t(sampler) << kSamplerShift);
@@ -2724,12 +3435,13 @@ index 218c873..f81550d 100644
          }
          return 0;
      }
-@@ -2761,9 +2776,19 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2761,9 +2970,25 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
      const uint64_t watchStamp = TrackSource(extents.baseAddress, base ? extents.baseBytes : 0,
                                              extents.mipAddress, mips ? extents.mipBytes : 0);
      Signed sign;
 -    if (const uint64_t held = TakeHeld(fetch, key, content, extents, base, mips, watchStamp, sign))
 -        return held;
+-    gpu::TextureData data = gpu::ReadTexture(fetch, base, mips);
 +    auto since = std::chrono::steady_clock::now();
 +    const auto lap = [&since](int part) {
 +        if constexpr (!diag::kOn) return;
@@ -2741,14 +3453,35 @@ index 218c873..f81550d 100644
 +    const uint64_t heldId = TakeHeld(fetch, key, content, extents, base, mips, watchStamp, sign);
 +    lap(0);
 +    if (heldId) return heldId;
-     gpu::TextureData data = gpu::ReadTexture(fetch, base, mips);
++    // Small ones are read quicker than handed over.
++    constexpr size_t kLeast = 4096;
++    bool late = HelperThreads() && g.open && !gpu::replace::On() && fetch.Format() != 58 && !DecodeInSoftware(fetch.Format()) &&
++                !PublishedMoviePlane(extents.baseAddress) && !FlashHunt() && !MarkEmpty();
++    gpu::TextureData data = gpu::ReadTexture(fetch, base, mips, late);
++    if (late && data.ok && data.planned < kLeast) { late = false; data = gpu::ReadTexture(fetch, base, mips); }
++    if (late && helpers.handed.load(std::memory_order_relaxed) - helpers.settled >= Helpers::kRoom) FinishFresh();
 +    lap(1);
      if (!data.ok)
      {
          Fail(data.error ? data.error : "unreadable", error);
-@@ -2798,7 +2823,9 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2787,18 +3012,19 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+     // Only the ranges actually read are watched.
+     const size_t baseBytes = base ? extents.baseBytes : 0;
+     const size_t mipBytes = mips && data.levels.size() > 1 ? extents.mipBytes : 0;
+-    const uint64_t signature =
+-        sign.baseBytes == baseBytes && sign.mipBytes == mipBytes
+-            ? sign.signature
+-            : SignRanges(base, baseBytes, mips, mipBytes);
++    const bool isSigned = sign.baseBytes == baseBytes && sign.mipBytes == mipBytes;
++    const uint64_t signature = isSigned ? sign.signature : late ? 0 : SignRanges(base, baseBytes, mips, mipBytes);
++    uint8_t* into = nullptr;
+     // `picture` is the replacement, or null for the title's own bytes. A
+     // replacement has every level, whichever of the title's have arrived.
+     const auto make = [&](const gpu::TextureData* picture) {
+         return UploadOne(data, fetch.Format(), SamplerKey(fetch, picture ? 0 : data.minLevel),
                           fetch.Swizzle(), fetch.Dimension() == gpu::TextureDimension::D1, error,
-                          signature, baseBytes, fetch.Linearises(), picture);
+-                         signature, baseBytes, fetch.Linearises(), picture);
++                         signature, baseBytes, fetch.Linearises(), picture, late ? &into : nullptr);
      };
 +    lap(3);
      uint64_t id = make(replacement.get());
@@ -2756,16 +3489,56 @@ index 218c873..f81550d 100644
      if (id == kNone && replacement)
      {
          // Too large for the device, or no memory for it: the title's own
-@@ -2831,6 +2858,8 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2829,8 +3055,14 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+         uploaded->skin = skin;
+         uploaded->frame = frame;
          if (skin) gpu::replace::Applied();
-         NoteEmptiness(*uploaded, data, EmptyPercent(data.bytes.data(), data.bytes.size()));
-     }
+-        NoteEmptiness(*uploaded, data, EmptyPercent(data.bytes.data(), data.bytes.size()));
+-    }
++        uploaded->hint = HintOf(base, baseBytes);
++        if (late)
++            HandOver({ .id = id, .fetch = fetch, .base = base, .mips = mips, .baseBytes = baseBytes, .mipBytes = mipBytes,
++                       .bytes = data.planned, .into = into, .sign = !isSigned });
++        else NoteEmptiness(*uploaded, data, EmptyPercent(data.bytes.data(), data.bytes.size()));
++    }
 +    gpu::Reuse(data);
 +    lap(3);
      // A failure is cached too: the same six dwords fail the same way, and a
      // texture bound every frame would otherwise fail thousands of times.
      g.byFetch[key] = named;
-@@ -3184,6 +3213,8 @@ namespace
+@@ -2876,6 +3108,7 @@ namespace
+                 g.signNanos += job.signNanos;
+                 if (job.signature == image.signature || !Restage(job)) return;
+                 image.signature = job.signature;
++                image.hint = 0;
+                 if (job.measure)
+                 {
+                     // Counted as the bind's read would have been.
+@@ -2906,6 +3139,7 @@ namespace
+                     if (!Restage(job)) return;
+                     if constexpr (diag::kOn) g.lateRestages.push_back(job.id);
+                     image.signature = job.signature;
++                    image.hint = 0;
+                     image.fromAnEmptyBlock = false;
+                     g.refilledBeforeSubmit++;
+                     return;
+@@ -2972,6 +3206,7 @@ void* vk::textures::EndSegment()
+     {
+         stutters::Timed timed(stutters::kRefreshedTextures);
+         report::Timed spent(report::kTextures);
++        FinishFresh();
+         RefreshRewritten();
+         RefreshEmpty();
+     }
+@@ -3076,6 +3311,7 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
+ {
+     Image* image = Find(id);
+     if (!image) return Fail("no such texture", error);
++    FinishFresh();
+     // An adopted entry only borrows a view; there is no image here to copy from.
+     if (!image->image) return Fail("the texture is borrowed", error);
+ 
+@@ -3184,6 +3420,8 @@ namespace
  #ifdef MW2_ANDROID
          const std::string& cache = android::GetPaths().cache;
          return cache.empty() ? std::string() : cache + "/" + name;
@@ -2774,7 +3547,7 @@ index 218c873..f81550d 100644
  #else
          return name;
  #endif
-@@ -3307,6 +3338,7 @@ namespace
+@@ -3307,6 +3545,7 @@ namespace
      void CloseAheadWindow()
      {
          Ahead& a = g_ahead;
@@ -2782,7 +3555,7 @@ index 218c873..f81550d 100644
          if (!gpu::watch::Enabled()) return;
          if (!a.read) ReadAheadList();
          std::vector<ahead::Entry> fresh;
-@@ -3345,8 +3377,9 @@ namespace
+@@ -3345,8 +3584,9 @@ namespace
          a.list = ahead::Merge(fresh, a.list);
          a.due.assign(a.list.size(), 0);
          a.next = 0;
@@ -2794,7 +3567,7 @@ index 218c873..f81550d 100644
               (unsigned long long)textures, (unsigned long long)(bytes >> 20), fresh.size(), a.list.size());
          if (!fresh.empty()) KeepAheadList(a.list);
      }
-@@ -3359,21 +3392,38 @@ void vk::textures::FrameDrew(bool world)
+@@ -3359,21 +3599,38 @@ void vk::textures::FrameDrew(bool world)
      {
      case ahead::Course::Step::Open: OpenAheadWindow(); break;
      case ahead::Course::Step::Close: CloseAheadWindow(); break;
@@ -2835,7 +3608,7 @@ index 218c873..f81550d 100644
      {
          const size_t i = a.next;
          a.next = (a.next + 1) % count;
-@@ -3387,7 +3437,7 @@ void vk::textures::UploadAhead()
+@@ -3387,7 +3644,7 @@ void vk::textures::UploadAhead()
              a.held++;
              continue;
          }
@@ -2844,7 +3617,7 @@ index 218c873..f81550d 100644
              (slot.staging.buffer && slot.used * 2 >= slot.staging.size))
              break;
          // Room for what play then brings: the images an upload ahead makes
-@@ -3404,7 +3454,7 @@ void vk::textures::UploadAhead()
+@@ -3404,7 +3661,7 @@ void vk::textures::UploadAhead()
          if (holds == Holds::Never) a.due[i] = kNotAgain;
          if (holds == Holds::Other)
          {
@@ -2853,10 +3626,15 @@ index 218c873..f81550d 100644
              a.signedOther++;
          }
          if (holds != Holds::Its) continue;
-@@ -3452,6 +3502,10 @@ void vk::textures::Report()
+@@ -3452,6 +3709,15 @@ void vk::textures::Report()
               " after a load bound, which was kept %llu times",
               (unsigned long long)(a.runUploaded + a.uploaded), (unsigned long long)a.loads,
               (unsigned long long)((a.runBytes + a.bytes) >> 20), (unsigned long long)a.kept);
++    LOGI("textures: %llu rewritten in parts and not signed; %llu new ones of %llu checked came out differently",
++         (unsigned long long)g.partsUnsigned, (unsigned long long)helpers.wrong, (unsigned long long)helpers.checked);
++    LOGI("textures: %llu new ones left to %zu helpers; the consumer did %llu of them itself and waited %llu times, %.1f ms in all",
++         (unsigned long long)helpers.total, HelperThreads(), (unsigned long long)helpers.byConsumer,
++         (unsigned long long)helpers.waits, helpers.waitNanos / 1e6);
 +    LOGI("textures: %llu new ones: %.0f ms finding, %.0f reading, %.0f making and staging, %.0f the rest", (unsigned long long)g.newCount,
 +         g.newNanos[0] / 1e6, g.newNanos[1] / 1e6, g.newNanos[2] / 1e6, g.newNanos[3] / 1e6);
 +    LOGI("textures: %llu MB signed, %.1f GB a second", (unsigned long long)(g.signedBytes >> 20),
@@ -2864,6 +3642,20 @@ index 218c873..f81550d 100644
      if (g.resigned)
          LOGI("textures: %llu signings (%.1f ms in all), %llu re-staged because the guest had"
               " rewritten them, %llu signed early because the image pool copied onto them",
+diff --git a/runtime/gpu/vulkan/texture_cache.h b/runtime/gpu/vulkan/texture_cache.h
+index f2521e5..cf0188e 100644
+--- a/runtime/gpu/vulkan/texture_cache.h
++++ b/runtime/gpu/vulkan/texture_cache.h
+@@ -49,6 +49,9 @@ namespace vk::textures
+     // the same frame.
+     void MemoryWritten(uint32_t physicalAddress, uint32_t size);
+ 
++    // Waits for the new textures helpers are still reading: before the title is told it may write over them.
++    void FinishReads();
++
+     // Moves on whenever binding the same fetch constant again could come out
+     // differently or have to look at the texture again: a new frame or
+     // segment, an image let go, MemoryWritten. Until it moves, Upload of the
 diff --git a/runtime/graphics_page.cpp b/runtime/graphics_page.cpp
 new file mode 100644
 index 0000000..efacb70
@@ -3362,7 +4154,7 @@ index 1b332bc..e5de44a 100644
              for (uint32_t at = 0; at < copy.size; at += 2 * kStripe)
                  std::memmove(to + at, from + at, kStripe);
 diff --git a/runtime/kernel/input.cpp b/runtime/kernel/input.cpp
-index 0d74bbe..7993cfa 100644
+index 0d74bbe..387ae4b 100644
 --- a/runtime/kernel/input.cpp
 +++ b/runtime/kernel/input.cpp
 @@ -1,3 +1,6 @@
@@ -3372,19 +4164,21 @@ index 0d74bbe..7993cfa 100644
  // XamInput* -- gamepad state. Backed by SDL3 when available; otherwise reports
  // "no controller connected" unless an explicit diagnostic input script is set.
  // On Android the touch controls and any physical pad (android/) answer first.
-@@ -15,6 +18,8 @@
+@@ -15,6 +18,9 @@
  #include "../player.h"
  #include "../friends.h"
  #include "../guide.h"
 +#include "../graphics_page.h"
 +#include "../friend_code_page.h"
++#include "../native_panel.h"
  #include "../signin.h"
  #include "../stutters.h"
  #include "../gpu/vulkan/renderer.h"
-@@ -785,6 +790,11 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -785,6 +791,12 @@ PPC_FUNC(__imp__XamInputGetState)
               round.seconds, round.still);
      online::Frame();
      console::Pump(ctx, base);
++    native_panel::Frame(ctx, base);
 +#ifdef T_SAFE_AREA_MENU
 +    if (ctx.r3.u32 == 0) safe_area::TraceStack(base);
 +#endif
@@ -3393,7 +4187,7 @@ index 0d74bbe..7993cfa 100644
  
      uint32_t user  = ctx.r3.u32;
      uint32_t sAddr = ctx.r5.u32;
-@@ -902,7 +912,7 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -902,7 +914,7 @@ PPC_FUNC(__imp__XamInputGetState)
                  else vk::renderer::FlashSeen("pad Y");
              }
              wasDown = isDown;
@@ -3402,7 +4196,7 @@ index 0d74bbe..7993cfa 100644
          }
  
          auto axis = [&](SDL_GamepadAxis a){ return pad ? SDL_GetGamepadAxis(pad, a) : int16_t(0); };
-@@ -988,7 +998,12 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -988,7 +1000,12 @@ PPC_FUNC(__imp__XamInputGetState)
          const uint16_t held = uint16_t(b | stick | (guide ? signin::kGuide : 0));
          const bool picking = friends::Input(user, held);
          const bool guided = guide::Input(user, picking ? uint16_t(0) : held) || picking;
@@ -3416,7 +4210,7 @@ index 0d74bbe..7993cfa 100644
          b &= uint16_t(~signin::kGuide);
          if (taken)
          {
-@@ -997,6 +1012,10 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -997,6 +1014,10 @@ PPC_FUNC(__imp__XamInputGetState)
              axes[0] = axes[1] = axes[2] = axes[3] = 0;
          }
  
@@ -3427,7 +4221,7 @@ index 0d74bbe..7993cfa 100644
          Latch& latch = g_latch[user];
          const bool changed = latch.buttons != b ||
                               std::memcmp(latch.triggers, triggers, sizeof triggers) != 0 ||
-@@ -1037,6 +1056,10 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -1037,6 +1058,10 @@ PPC_FUNC(__imp__XamInputGetState)
          if (signin::Input(user, buttons)) buttons = 0;
          if (g_scripted[user])
          {
@@ -3468,7 +4262,7 @@ index eb3fe68..d655bcb 100644
      if (got < 0) { t_lastError = LastHostError(); ctx.r3.u64 = uint32_t(-1); return; }
      std::memcpy(GuestPtr<char>(ctx.r5.u32), bounce.data(), size_t(got));
 diff --git a/runtime/kernel/xam.cpp b/runtime/kernel/xam.cpp
-index b2b2676..d9ecdd1 100644
+index b2b2676..084d7ca 100644
 --- a/runtime/kernel/xam.cpp
 +++ b/runtime/kernel/xam.cpp
 @@ -19,6 +19,7 @@
@@ -3617,7 +4411,7 @@ index b2b2676..d9ecdd1 100644
          bool downloaded = false;     // XContentCreateEnumerator's, for downloadable content
          size_t next = 0;             // the first package it has not handed out
          // Call of Duty 4's multiplayer, signed in and told Live has no
-@@ -1814,6 +1883,64 @@ namespace
+@@ -1814,6 +1883,71 @@ namespace
          return true;
      }
  
@@ -3648,6 +4442,12 @@ index b2b2676..d9ecdd1 100644
 +        auto* service = online::Get();
 +        std::vector<online::Service::Here> here;
 +        if (!service || !service->PlayersHere(here)) return 0;
++        // What the page says beside a name: the friend's rich presence, its length at 0x40, the words after it.
++        const auto presence = [](uint8_t* out, const char* words) {
++            const size_t n = std::min<size_t>(std::strlen(words), 63);
++            *reinterpret_cast<be32*>(out + 0x40) = uint32_t(n + 1);
++            for (size_t i = 0; i < n; i++) out[0x45 + 2 * i] = uint8_t(words[i]);
++        };
 +        uint32_t count = 0;
 +        for (const auto& one : here)
 +        {
@@ -3662,6 +4462,7 @@ index b2b2676..d9ecdd1 100644
 +            if (one.joinable) std::memcpy(out + 0x1C, one.session, 8);   // the session's id comes first in XSESSION_INFO
 +            put32(0x24, kTitleId);
 +            if (one.invites) std::memcpy(out + 0x30, one.session, 8);
++            presence(out, one.invites ? "Invites you to play" : one.joinable ? "In a lobby. Join them" : "Online");
 +            count++;
 +        }
 +        // The ones added by code who are not playing: listed all the same, as Live listed friends who were away.
@@ -3682,7 +4483,7 @@ index b2b2676..d9ecdd1 100644
      constexpr uint32_t X_ERROR_NO_MORE_FILES = 0x12;
      constexpr uint32_t kXContentDataSize = 0x134;
  }
-@@ -1868,6 +1995,11 @@ PPC_FUNC(__imp__XamEnumerate)
+@@ -1868,6 +2002,11 @@ PPC_FUNC(__imp__XamEnumerate)
      // the first entry with no content type, so the one after the last is
      // cleared where the buffer has room for it.
      uint32_t count = server ? 1 : 0;
@@ -3695,7 +4496,7 @@ index b2b2676..d9ecdd1 100644
      {
          count = kernel::ListDownloadedContent(ctx.r5.u32, ctx.r6.u32, enumerator->next);
 diff --git a/runtime/main.cpp b/runtime/main.cpp
-index 0297066..0beb676 100644
+index 0297066..c52436b 100644
 --- a/runtime/main.cpp
 +++ b/runtime/main.cpp
 @@ -1,4 +1,5 @@
@@ -3712,7 +4513,15 @@ index 0297066..0beb676 100644
  #include "title_pulse.h"
  #if MW2_SPLIT_GAME
  #include "android/game_library.h"
-@@ -201,6 +203,7 @@ int mw2::Run(int argc, char** argv)
+@@ -107,6 +109,7 @@ void crash::RequestExit(const char* why)
+         gpu::Shutdown();
+         ReportAll();
+         install::StartNextTitle();
++        platform::SaveProfile();
+         std::fflush(nullptr);
+         _exit(0);
+     }).detach();
+@@ -201,6 +204,7 @@ int mw2::Run(int argc, char** argv)
  
      // Before any switch is read, the log's among them.
      const std::string kept = settings::Load(install::Folder(argc, argv) / ".env");
@@ -3720,7 +4529,7 @@ index 0297066..0beb676 100644
  #ifdef MW2_ANDROID
      // The game folder's .env, for the graphics driver's variables
      // (FD_DEV_FEATURES, TU_DEBUG, ...) and the diagnostic and experiment
-@@ -339,6 +342,7 @@ int mw2::Run(int argc, char** argv)
+@@ -339,6 +343,7 @@ int mw2::Run(int argc, char** argv)
      LOGI("function table: %zu entries", mapped);
  
      crash::RegisterThread("main thread");
@@ -3765,12 +4574,298 @@ index 1c281f7..f222be0 100644
      if (trace)
      {
          static float lastYaw = 0.0f, lastPitch = 0.0f;
+diff --git a/runtime/native_panel.cpp b/runtime/native_panel.cpp
+new file mode 100644
+index 0000000..9918415
+--- /dev/null
++++ b/runtime/native_panel.cpp
+@@ -0,0 +1,247 @@
++// The runtime's page as a menu of the title's (native_panel.h).
++#include <ppc_recomp_shared.h>
++#include "title.h"
++#include "native_panel.h"
++#include "env.h"
++#include "log.h"
++#include "kernel/kernel.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cstring>
++#include <mutex>
++
++#if defined(MW3_TITLE) && !defined(MW3_TITLE_MP)
++
++namespace
++{
++    // The structures as mw3_custom_camos.cpp has them for the multiplayer's twin of this code; read again in this title's own menus.
++    constexpr uint32_t kMenuSize = 0xBC, kDataSize = 0x200, kItemSize = 0x1D4, kMostMenus = 170;
++    constexpr uint32_t kCount = 0xB4, kItems = 0xB8;
++    constexpr uint32_t kRect = 0x04, kGiven = 0x18, kStyle = 0x30, kShown = 0x48, kFore = 0x5C, kBack = 0x6C, kFont = 0x10C, kAlign = 0x110, kSize = 0x11C,
++                       kText = 0x12C, kParent = 0x134, kHandlers = 0x138, kFloats = 0x190, kVisible = 0x198, kTextStatement = 0x1A0;
++    constexpr uint32_t kMenusOpen = 0x822DF500, kMenusClose = 0x822DD348;   // (context, menu)
++    constexpr char kName[] = "popup_friend_code";
++    constexpr uint32_t kFillItems = 60, kWordItems = 80, kLetters = 128;
++
++    std::mutex g_lock;
++    native_panel::Page g_page;
++    bool g_want = false, g_changed = false;
++    std::atomic<bool> g_ready{ false }, g_lost{ false }, g_menus{ false };
++    uint32_t g_menu = 0, g_items = 0, g_fills = 0, g_words = 0, g_text = 0, g_addFriend = 0, g_nobody = 0, g_manage = 0, g_always = 0;
++
++    uint32_t Load(uint8_t* base, uint32_t at) { return PPC_LOAD_U32(at); }
++    void Store(uint8_t* base, uint32_t at, uint32_t value) { PPC_STORE_U32(at, value); }
++    void Real(uint8_t* base, uint32_t at, float value) { uint32_t v; std::memcpy(&v, &value, 4); PPC_STORE_U32(at, v); }
++
++    uint32_t Find(uint8_t* base, const char* name)
++    {
++        const uint32_t count = Load(base, T_DATA_UiContext + T_UI_MENU_COUNT);
++        for (uint32_t i = 0; i < count && i < kMostMenus; i++)
++        {
++            const uint32_t menu = Load(base, T_DATA_UiContext + T_UI_MENUS + i * 4), at = menu ? Load(base, menu + T_MENU_NAME) : 0;
++            if (at && !strcasecmp(reinterpret_cast<const char*>(base + at), name)) return menu;
++        }
++        return 0;
++    }
++    uint32_t Item(uint8_t* base, uint32_t menu, uint32_t index) { return Load(base, Load(base, menu + kItems) + index * 4); }
++
++    void Place(uint8_t* base, uint32_t item, float x, float y, float width, float height)
++    {
++        // Where it is on the screen, and where in its menu, whose corner is at -266.667, 20: the title works out the first from the second as the menu opens.
++        const float r[4] = { x, y, width, height }, given[4] = { x + 266.667f, y - 20, width, height };
++        for (uint32_t i = 0; i < 4; i++) { Real(base, item + kRect + i * 4, r[i]); Real(base, item + kGiven + i * 4, given[i]); }
++    }
++    void Colour(uint8_t* base, uint32_t at, uint32_t rgba) { for (int i = 0; i < 4; i++) Real(base, at + uint32_t(i) * 4, float(rgba >> (24 - 8 * i) & 255) / 255.0f); }
++    void Shown(uint8_t* base, uint32_t item, bool shown)
++    {
++        for (uint32_t i = 0; i < 4; i++) { const uint32_t f = Load(base, item + kShown + i * 4); Store(base, item + kShown + i * 4, shown ? f | 4 : f & ~4u); }
++    }
++
++    // The menu: the Friends pages' own frame, then plain fills, then words. Nothing in it can be focused and no key does anything: the page takes the pad.
++    bool Make(uint8_t* base, uint32_t frame, uint32_t friends)
++    {
++        const uint32_t own = Load(base, frame + kCount);
++        if (own != 10 || Load(base, friends + kCount) < 160) { LOGW("friends: the title's menus are not as expected; the page is drawn over them"); return false; }
++        const uint32_t count = own + kFillItems + kWordItems, bytes = kMenuSize + kDataSize + 32 + count * (4 + kItemSize) + kWordItems * kLetters + 256;
++        const uint32_t at = g_menu ? g_menu : kernel::AllocateGuest(bytes);   // the same place again when the title has loaded its menus anew
++        if (!at) return false;
++        std::memset(base + at, 0, bytes);
++        const uint32_t data = at + kMenuSize, name = data + kDataSize, list = name + 32, items = list + count * 4;
++        std::memcpy(base + at, base + frame, kMenuSize);
++        std::memcpy(base + data, base + Load(base, frame), kDataSize);
++        for (uint32_t i = 0x18; i < 0x38; i += 4) Store(base, data + i, 0);   // what it does as it opens and closes, and its keys
++        std::memcpy(base + name, kName, sizeof kName);
++        Store(base, at, data); Store(base, at + T_MENU_NAME, name); Store(base, at + kCount, count); Store(base, at + kItems, list);
++        g_always = Load(base, Item(base, frame, 1) + kVisible);
++        for (uint32_t i = 0; i < count; i++)
++        {
++            const uint32_t item = items + i * kItemSize;
++            const uint32_t from = i < own ? Item(base, frame, i) : i < own + kFillItems ? Item(base, frame, 2) : Item(base, friends, 155);
++            Store(base, list + i * 4, item);
++            std::memcpy(base + item, base + from, kItemSize);
++            Store(base, item + kParent, at);
++            for (uint32_t h = 0; h < 9; h++) Store(base, item + kHandlers + h * 4, 0);
++            Store(base, item + kVisible, 0);
++            if (i < own) { if (!i) Store(base, item + kFloats, 0); Shown(base, item, i < 3 || i > 6); continue; }   // 3 to 6: the stripes behind eight friends
++            Store(base, item + kFloats, 0);
++            Store(base, item + kTextStatement, 0);
++            if (i >= own + kFillItems) Store(base, item + kText, items + count * kItemSize + (i - own - kFillItems) * kLetters);
++            Shown(base, item, false);
++        }
++        g_items = items; g_fills = items + own * kItemSize; g_words = g_fills + kFillItems * kItemSize; g_text = items + count * kItemSize;
++        uint32_t say = g_text + kWordItems * kLetters;
++        const auto text = [&](const char* s) { const uint32_t was = say; std::strcpy(reinterpret_cast<char*>(base + say), s); say += uint32_t(std::strlen(s) + 1); return was; };
++        g_addFriend = text("Add Friend");
++        g_nobody = text("No friends playing right now. Press Y to add one.");
++        g_manage = text("MANAGE FRIENDS");
++        g_menu = at;
++        return true;
++    }
++
++    // The title's own Friends page: its Y, "View Gamer Card" on a service that is gone, is Add Friend, and an empty list says so.
++    void Patch(uint8_t* base, uint32_t friends, uint32_t actions)
++    {
++        // What can be done with a friend: the card of a service that is gone gives its row to the page of friends, and its report goes.
++        if (actions && Load(base, actions + kCount) == 18)
++            if (const uint32_t words = Item(base, actions, 15); Load(base, words + kText) != g_manage)
++            {
++                Store(base, words + kText, g_manage); Store(base, words + kTextStatement, 0);
++                Store(base, Item(base, actions, 14) + kHandlers + 16, Load(base, Item(base, actions, 16) + kHandlers + 16));   // opens popup_friend_report, which Instead() takes
++                for (const uint32_t report : { Item(base, actions, 16), Item(base, actions, 17) })
++                    Store(base, report + kVisible, 0), Shown(base, report, false);
++            }
++        const uint32_t label = Item(base, friends, 157), glyph = Item(base, friends, 158), nobody = Item(base, friends, 154);
++        if (Load(base, label + kText) == g_addFriend) return;
++        Store(base, label + kText, g_addFriend); Store(base, label + kTextStatement, 0); Store(base, label + kVisible, g_always);
++        Store(base, glyph + kVisible, g_always);
++        Store(base, label + kFloats, 0); Store(base, glyph + kFloats, 0);
++        Store(base, label + kAlign, 10);
++        Place(base, label, 0, 366, 114, 24); Place(base, glyph, 118, 368, 20, 20);
++        Store(base, nobody + kText, g_nobody);
++    }
++
++    void Write(uint8_t* base, const native_panel::Page& page)
++    {
++        using namespace native_panel;
++        const float width = page.half * 2;
++        const auto own = [&](uint32_t i, float y, float height) { Place(base, g_items + i * kItemSize, -page.half, y, width, height); };
++        own(1, page.top, page.bottom - page.top);
++        own(2, page.top, 24);
++        own(7, page.top + 24, 21.333f);
++        own(8, page.bottom - 45.333f, -21.333f);
++        own(9, page.bottom - 24, 24);
++        for (uint32_t i = 0; i < kFillItems; i++)
++        {
++            const uint32_t item = g_fills + i * kItemSize;
++            Shown(base, item, i < page.fills.size());
++            if (i >= page.fills.size()) continue;
++            const Fill& f = page.fills[i];
++            Place(base, item, f.x, f.y, f.width, f.height);
++            Colour(base, item + kBack, f.colour);
++        }
++        for (uint32_t i = 0; i < kWordItems; i++)
++        {
++            const uint32_t item = g_words + i * kItemSize;
++            const bool shown = i < page.words.size() && !page.words[i].text.empty();
++            Shown(base, item, shown);
++            if (!shown) continue;
++            const Words& w = page.words[i];
++            char* to = reinterpret_cast<char*>(base + g_text + i * kLetters);
++            const size_t n = std::min<size_t>(w.text.size(), kLetters - 1);
++            std::memcpy(to, w.text.data(), n); to[n] = 0;
++            Place(base, item, w.x, w.y, w.width, 20);
++            Colour(base, item + kFore, w.colour);
++            Real(base, item + kSize, w.size);
++            Store(base, item + kFont, w.font == Font::Title ? 9 : 3);
++            Store(base, item + kAlign, w.side == Side::Left ? 8 : w.side == Side::Middle ? 9 : 10);
++        }
++    }
++
++    void Call(PPCContext& ctx, uint8_t* base, uint32_t function, uint32_t menu)
++    {
++        const PPCContext saved = ctx;
++        ctx.r1.u64 = (ctx.r1.u32 - 0x200) & ~0xFull;
++        ctx.r3.u64 = T_DATA_UiContext;
++        ctx.r4.u64 = menu;
++        PPC_CALL_INDIRECT_FUNC(function);
++        ctx = saved;
++    }
++
++    bool IsOpen(uint8_t* base, uint32_t menu)
++    {
++        const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
++        for (uint32_t i = 0; i < open && i < 16; i++) if (menu && Load(base, T_DATA_UiContext + T_UI_MENU_STACK + i * 4) == menu) return true;
++        return false;
++    }
++    bool Open(uint8_t* base) { return IsOpen(base, g_menu); }
++}
++
++bool native_panel::InMenus() { return g_menus.load(std::memory_order_relaxed); }
++bool native_panel::Lost() { return g_lost.exchange(false); }
++bool native_panel::Ready() { return g_ready.load(std::memory_order_relaxed); }
++void native_panel::Show(Page page) { std::lock_guard g(g_lock); g_page = std::move(page); g_want = g_changed = true; }
++void native_panel::Hide() { std::lock_guard g(g_lock); g_want = false; }
++
++bool native_panel::Front(uint8_t* base)
++{
++    const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
++    return g_menu && open && open <= 16 && Load(base, T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4) == g_menu;
++}
++
++void native_panel::Frame(PPCContext& ctx, uint8_t* base)
++{
++    static const bool off = env::Text("MW2_NATIVE_PANEL") && !env::Flag("MW2_NATIVE_PANEL");
++    if (off) return;
++    // The menus are loaded once at the start and again after each game: looked for every frame, by one look at the count.
++    static uint32_t count = 0, frame = 0, friends = 0, actions = 0, made = 0;
++    static bool refused = false;
++    const uint32_t now = Load(base, T_DATA_UiContext + T_UI_MENU_COUNT);
++    if (now != count || (friends && Load(base, friends + kItems) != made))
++    {
++        count = now;
++        frame = Find(base, "popup_friends"); friends = Find(base, "page_friends"); actions = Find(base, "popup_friend_list_actions");
++        if (!frame || !friends) { frame = friends = 0; g_ready = false; }
++        else if (!refused && !Open(base) && (made = Load(base, friends + kItems)))
++        {
++            refused = !Make(base, frame, friends);
++            g_ready = !refused;
++            std::lock_guard g(g_lock);
++            g_changed = g_want;
++            if (g_ready) LOGI("friends: the page is one of the title's menus (%u there)", now);
++        }
++    }
++    if (!g_ready) return;
++    Patch(base, friends, actions);
++    {
++        const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
++        const uint32_t top = open && open <= 16 ? Load(base, T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4) : 0, name = top ? Load(base, top + T_MENU_NAME) : 0;
++        const char* is = name ? reinterpret_cast<const char*>(base + name) : "";
++        bool menus = top == g_menu;
++        for (const char* one : { "main_selection", "main_specops", "popup_modechoice", "popup_friends", "page_friends", "popup_friend_list_actions" }) menus |= !strcasecmp(is, one);
++        g_menus = menus;
++    }
++    std::lock_guard g(g_lock);
++    const bool open = Open(base);
++    if (g_want && g_changed) { Write(base, g_page); g_changed = false; }
++    static bool opened = false;
++    if (!g_want) opened = false;
++    if (g_want && !open && opened) { g_want = false; g_lost = true; }   // the title closed it: into a game that was joined
++    else if (g_want && !open)
++    {
++        opened = true;
++        if (actions && IsOpen(base, actions)) Call(ctx, base, kMenusClose, actions);   // it would stay on top
++        Call(ctx, base, kMenusOpen, g_menu);
++    }
++    else if (!g_want && open) Call(ctx, base, kMenusClose, g_menu);
++}
++
++#else
++bool native_panel::Ready() { return false; }
++bool native_panel::Lost() { return false; }
++bool native_panel::InMenus() { return false; }
++void native_panel::Show(Page) {}
++void native_panel::Hide() {}
++bool native_panel::Front(uint8_t*) { return false; }
++void native_panel::Frame(PPCContext&, uint8_t*) {}
++#endif
+diff --git a/runtime/native_panel.h b/runtime/native_panel.h
+new file mode 100644
+index 0000000..527291d
+--- /dev/null
++++ b/runtime/native_panel.h
+@@ -0,0 +1,27 @@
++#pragma once
++// A page of the runtime's own inside the title's menus: a menu of the title's, made of copies of its Friends page's items, that
++// its own menu code opens, dims behind, draws with its fonts and closes. What it says is set from here (friend_code_page.cpp).
++// MW3's Special Ops title only; elsewhere Ready() is false and the page is drawn over the picture as before.
++#include <cstdint>
++#include <string>
++#include <vector>
++struct PPCContext;
++
++namespace native_panel
++{
++    // Places are the title's, 640 across and 480 down, from the middle of the screen: the frame is -266 to 266, 20 to 390.
++    enum class Font : uint8_t { Text, Title };
++    enum class Side : uint8_t { Left, Middle, Right };
++    struct Words { std::string text; float x, y, width; float size = 0.375f; Font font = Font::Text; Side side = Side::Left; uint32_t colour = 0xFFFFFFFF; };   // colour: RGBA
++    struct Fill { float x, y, width, height; uint32_t colour; };
++    struct Page { std::vector<Fill> fills; std::vector<Words> words; float half = 266.667f, top = 20, bottom = 390; };   // the frame: its half width, top and bottom
++
++    bool Ready();                       // the title's Friends menus are loaded and could be copied
++    void Show(Page page);               // opens, or changes what is shown
++    void Hide();
++    bool Lost();                        // once: the title closed it by itself
++    bool Front(unsigned char* base);    // it is the menu in front
++    bool InMenus();                     // the title is at its Special Ops menus, in no game and no question of its own
++    // On the title's own thread, once a frame.
++    void Frame(PPCContext& ctx, unsigned char* base);
++}
 diff --git a/runtime/online/direct.cpp b/runtime/online/direct.cpp
 new file mode 100644
-index 0000000..dde3da7
+index 0000000..384ab11
 --- /dev/null
 +++ b/runtime/online/direct.cpp
-@@ -0,0 +1,880 @@
+@@ -0,0 +1,896 @@
 +// The transport of direct.h: UDP between friends, and between players of one home network as lan.cpp has it.
 +//
 +// A player is known by the account number (service.h, Inputs), not by an address: an address changes with the router, and a
@@ -3925,6 +5020,7 @@ index 0000000..dde3da7
 +        uint64_t heardNumber = 0;       // the last one heard, fresh or not: said back to them
 +        Key session{};
 +        bool up = false;
++        int release = 0;                // 1: they have a later version of this program, -1: an earlier one; not let in, as the title would not say why it fails
 +        sockaddr_in now{};
 +        Clock::time_point heard{}, said{}, answered{};
 +        uint64_t sent = 0, newest = 0, window = 0;
@@ -4119,6 +5215,7 @@ index 0000000..dde3da7
 +        }
 +
 +        const char* Name() const override { return "friends"; }
++        bool FriendsOnly() const override { return true; }
 +        uint64_t LocalId() const override { return id_; }
 +
 +        bool SendTo(uint64_t peer, const void* bytes, size_t size) override
@@ -4175,7 +5272,7 @@ index 0000000..dde3da7
 +        {
 +            std::lock_guard g(lock_);
 +            std::vector<direct::Known> out;
-+            for (const Link& link : links_) out.push_back({ link.id, link.name, link.up, link.typed });
++            for (const Link& link : links_) out.push_back({ link.id, link.name, link.up, link.typed, Clock::now() - link.heard < 15s ? link.release : 0 });
 +            return out;
 +        }
 +        void Remove(size_t index)
@@ -4286,12 +5383,15 @@ index 0000000..dde3da7
 +            std::memcpy(out + kHead + 8 + size, proof.data(), kDataProof);
 +            return udp::SendDatagram(own_, out, kHead + 8 + size + kDataProof, link.now);
 +        }
++        // MW2_FRIENDS_RELEASE: so much later a version than it is, for a test.
++        const uint32_t ourRelease_ = online::NetworkVersion() + uint32_t(env::Number("MW2_FRIENDS_RELEASE", 0));
++
 +        void SayHello(Link& link, const sockaddr_in& to)
 +        {
 +            uint8_t out[kHelloSize]{};
 +            Head(out, kHello);
 +            uint8_t* p = out + kHead;
-+            Put(p, online::NetworkVersion(), 4);
++            Put(p, ourRelease_, 4);
 +            Put(p + 4, link.tag, 4);
 +            Put(p + 8, number_, 8);
 +            Put(p + 16, link.heardNumber, 8);
@@ -4337,7 +5437,18 @@ index 0000000..dde3da7
 +            for (char& c : name) if (c && (c < 32 || c > 126)) c = '?';
 +            const bool fresh = back == number_;
 +            link->heardNumber = number;
-+            if (fresh)
++            const auto theirs = uint32_t(Take(p, 4));
++            const int release = theirs == ourRelease_ ? 0 : theirs > ourRelease_ ? 1 : -1;
++            if (fresh && release != link->release) LOGI("online: %s has %s version", name, !release ? "the same" : release > 0 ? "a later" : "an earlier");
++            if (fresh) link->release = release;
++            if (fresh && release)
++            {
++                link->up = false;
++                link->id = id;
++                link->name = name;
++                link->heard = Clock::now();
++            }
++            else if (fresh)
 +            {
 +                const auto now = Clock::now();
 +                if (!link->up || link->theirs != number)
@@ -4653,10 +5764,10 @@ index 0000000..dde3da7
 +std::unique_ptr<online::Service> online::MakeFriends() { return MakePlayers(std::make_unique<Direct>()); }
 diff --git a/runtime/online/direct.h b/runtime/online/direct.h
 new file mode 100644
-index 0000000..8ffbab5
+index 0000000..8c2de4e
 --- /dev/null
 +++ b/runtime/online/direct.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,46 @@
 +#pragma once
 +// Playing with people the player knows, straight from one machine to the other: no server, no account. Friends are met by a
 +// code: where the player who made it can be reached, and a secret. One of the two types the other's code, once. After that
@@ -4693,6 +5804,7 @@ index 0000000..8ffbab5
 +        std::string name;   // empty until then
 +        bool here;          // connected now
 +        bool gaveCode;      // the player typed their code; else they typed the player's
++        int release = 0;    // 1: they run a later version, -1: an earlier one; they cannot play together
 +    };
 +    std::vector<Known> Friends();
 +    void Remove(size_t index);   // of Friends(); they cannot come back without a code
@@ -4703,12 +5815,24 @@ index 0000000..8ffbab5
 +    void NewCode();
 +}
 diff --git a/runtime/online/players.cpp b/runtime/online/players.cpp
-index 447e93b..f4fa2c9 100644
+index 447e93b..d6b5b17 100644
 --- a/runtime/online/players.cpp
 +++ b/runtime/online/players.cpp
-@@ -96,8 +96,9 @@ namespace
+@@ -78,7 +78,7 @@ namespace
+         uint8_t kind;          // kAnnounce, kInvite or kTold
+         uint8_t joinable;      // `session` holds something
+         uint8_t discreet;      // its kAnnounce never says what can be joined: kInvite and kTold do
+-        uint8_t pad;
++        uint8_t looking;       // it searches for a game itself (Find Game)
+         uint64_t account;      // big-endian
+         char name[32];
+         uint8_t session[online::kSessionInfoSize];
+@@ -94,10 +94,11 @@ namespace
+     {
+         uint64_t id = 0, account = 0;
          std::string name;
-         bool joinable = false;
+-        bool joinable = false;
++        bool joinable = false, looking = false;
          uint8_t session[online::kSessionInfoSize]{};
 -        std::chrono::steady_clock::time_point heard{};
 +        std::chrono::steady_clock::time_point heard{}, invited{};   // `invited`: when it last asked this player to come
@@ -4717,7 +5841,49 @@ index 447e93b..f4fa2c9 100644
      constexpr size_t kLargest = 64 * 1024;
      constexpr size_t kQueued = 512;
      // A copy says who it is every second; one silent this long has left. On a
-@@ -336,6 +337,42 @@ namespace
+@@ -255,12 +256,39 @@ namespace
+             return false;
+         }
+ 
+-        bool Matchmaking() override { return transport_->Matchmaking(); }
++        bool Matchmaking() override { return transport_->Matchmaking() || transport_->FriendsOnly(); }
+         void List(const online::SessionListing* listing) override { transport_->List(listing); }
+-        uint32_t Search(const online::SessionSearch& search) override { return transport_->Search(search); }
++        uint32_t Search(const online::SessionSearch& search) override
++        {
++            if (!transport_->FriendsOnly()) return transport_->Search(search);
++            std::lock_guard g(lock_);
++            const bool told = LookingLocked();
++            searched_ = std::chrono::steady_clock::now();
++            if (!told) AnnounceLocked();
++            return 1;
++        }
+         // Results arrive with everything else the transport holds.
+         bool SearchResults(uint32_t search, std::vector<online::SessionFound>& out) override
+         {
++            if (transport_->FriendsOnly())
++            {
++                std::lock_guard g(lock_);
++                Drain();
++                ForgetGoneLocked();
++                out.clear();
++                for (const auto& [id, peer] : peers_)
++                {
++                    if (!peer.joinable || peer.account == Account()) continue;
++                    // Two that look at the same moment each host a game and would each leave it for the other's: the first by id stays.
++                    if (peer.looking && transport_->LocalId() < id) continue;
++                    online::SessionFound one;
++                    one.host = id;
++                    std::memcpy(one.session, peer.session, sizeof one.session);
++                    one.openPublic = one.openPrivate = one.filledPublic = 1;
++                    out.push_back(one);
++                }
++                return true;
++            }
+             {
+                 std::lock_guard g(lock_);
+                 Drain();
+@@ -336,6 +364,42 @@ namespace
              return true;
          }
  
@@ -4760,7 +5926,32 @@ index 447e93b..f4fa2c9 100644
          bool InviteFriend(uint64_t id) override
          {
              std::lock_guard g(lock_);
-@@ -581,6 +618,7 @@ namespace
+@@ -498,6 +562,12 @@ namespace
+             std::erase_if(told_, [&](uint64_t id) { return !peers_.count(id); });
+         }
+ 
++        // The title asks again every 2.5 s for as long as it looks.
++        bool LookingLocked() const
++        {
++            return searched_.time_since_epoch().count() && std::chrono::steady_clock::now() - searched_ < std::chrono::seconds(4);
++        }
++
+         static online::Invite InviteFrom(const Peer& peer, bool fromInvite)
+         {
+             online::Invite invite;
+@@ -527,6 +597,7 @@ namespace
+             presence.instance = instance_;
+             presence.kind = kind;
+             presence.joinable = withSession && hasJoinable_;
++            presence.looking = LookingLocked();
+             presence.discreet = transport_->Public();
+             presence.account = BigEndian64(Account());
+             std::snprintf(presence.name, sizeof presence.name, "%s", name_.c_str());
+@@ -578,9 +649,11 @@ namespace
+             if (presence.kind != kAnnounce || !presence.discreet)
+             {
+                 peer.joinable = presence.joinable;
++                peer.looking = presence.looking;
                  std::memcpy(peer.session, presence.session, sizeof peer.session);
              }
              if (presence.kind != kInvite || !peer.joinable) return;
@@ -4768,17 +5959,26 @@ index 447e93b..f4fa2c9 100644
              if (accept_)
              {
                  LOGI("online: %s accepts %s's invitation", transport_->Name(), name.c_str());
+@@ -667,6 +740,7 @@ namespace
+         std::string join_;                     // MW2_LAN_JOIN, until joined
+         bool accept_ = false;                  // MW2_LAN_ACCEPT
+         std::deque<online::Invite> invites_;
++        std::chrono::steady_clock::time_point searched_{};
+ 
+         std::string code_;                     // this copy's lobby's, once asked for
+         online::lobby::Key codeKey_{};
 diff --git a/runtime/online/service.cpp b/runtime/online/service.cpp
-index b8d3799..8602678 100644
+index b8d3799..c3cd5c1 100644
 --- a/runtime/online/service.cpp
 +++ b/runtime/online/service.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #include "service.h"
++#include "../native_panel.h"
 +#include "direct.h"
  #include "arrival.h"
  #include "background_start.h"
  #include "copy_lock.h"
-@@ -10,10 +11,14 @@
+@@ -10,10 +12,14 @@
  #include "../env.h"
  #include "../kernel/kernel.h"
  #include "../log.h"
@@ -4793,7 +5993,7 @@ index b8d3799..8602678 100644
  #include <algorithm>
  #include <atomic>
  #include <chrono>
-@@ -30,6 +35,7 @@ namespace
+@@ -30,6 +36,7 @@ namespace
          std::unique_ptr<online::Service> (*make)();
      };
      constexpr Backend kLan[] = { { "lan", online::MakeLan }, { nullptr, nullptr } };
@@ -4801,7 +6001,7 @@ index b8d3799..8602678 100644
      constexpr Backend kServer[] = { { "server", online::MakeServer }, { nullptr, nullptr } };
      constexpr Backend kSteam[] = { { "steam", online::MakeSteam }, { "lan", online::MakeLan }, { nullptr, nullptr } };
      constexpr Backend kNone[] = { { nullptr, nullptr } };
-@@ -44,6 +50,8 @@ namespace
+@@ -44,6 +51,8 @@ namespace
          const char* network = env::Text("MW2_NETWORK");
          if (!network || !*network || std::strcmp(network, "none") == 0) return kNone;
          if (std::strcmp(network, "lan") == 0) return kLan;
@@ -4810,7 +6010,7 @@ index b8d3799..8602678 100644
          if (std::strcmp(network, "server") == 0) return kServer;
  #if defined(MW3_TITLE_MP) || defined(AW_TITLE_MP)
          LOGW("online: MW2_NETWORK=%s is none of none, lan, server; playing without a network", network);
-@@ -295,6 +303,7 @@ const online::StartInputs& online::Inputs()
+@@ -295,6 +304,7 @@ const online::StartInputs& online::Inputs()
          in.publicDns = env::Flag("MW2_SERVER_PUBLIC_DNS");
          if (const char* value = diag::Text("MW2_DEBUG_PUBLIC_DNS")) in.publicResolvers = value;
          if (const char* value = env::Text("MW2_NAME")) in.name = value;
@@ -4818,7 +6018,7 @@ index b8d3799..8602678 100644
          if (const char* value = env::Text("MW2_LAN_JOIN")) in.lanJoin = value;
          in.lanAccept = env::Flag("MW2_LAN_ACCEPT");
          const signin::Player first = signin::First();
-@@ -479,10 +488,52 @@ namespace
+@@ -479,10 +489,52 @@ namespace
      }
  }
  
@@ -4841,8 +6041,8 @@ index b8d3799..8602678 100644
 +            now += char(1 + one.joinable + 2 * one.invites);
 +            if (one.joinable) now.append(reinterpret_cast<const char*>(one.session), sizeof one.session);
 +            if (!one.invites) asked.erase(one.id);
-+            else if (asked.insert(one.id).second)
-+                toast::Show(toast::Compose(one.name + " invites you to play", "Hold X in a menu to join", {},
++            else if (asked.insert(one.id).second && !native_panel::InMenus())   // at the menus it is a popup (friend_code_page.cpp)
++                toast::Show(toast::Compose(one.name + " invites you to play", native_panel::Ready() ? "Go to the main menu to answer" : "Hold X in a menu to join", {},
 +                                           toast::HeightFor(toast::WindowHeight())));
 +        }
 +        for (const auto& one : online::direct::Friends()) now += one.name + (one.here ? '+' : '-');
@@ -4949,6 +6149,19 @@ index 6b691ea..7fe49c1 100644
              LOGI("online: in the namespace of Steam %d, which runs from %s", steam.pid, steam.root.string().c_str());
              return true;
          }
+diff --git a/runtime/online/transport.h b/runtime/online/transport.h
+index 3a6c2ac..fdebdec 100644
+--- a/runtime/online/transport.h
++++ b/runtime/online/transport.h
+@@ -47,6 +47,8 @@ namespace online
+ 
+         // Optional, as on Service: what only a server everyone shares can do.
+         virtual bool Matchmaking() { return false; }
++        // Everyone it hears was let in by the player, so a search for a game finds theirs, whatever kind it is.
++        virtual bool FriendsOnly() const { return false; }
+         virtual void List(const SessionListing* listing) { (void)listing; }
+         virtual uint32_t Search(const SessionSearch& search) { (void)search; return 0; }
+         virtual bool SearchResults(uint32_t search, std::vector<SessionFound>& out)
 diff --git a/runtime/online/udp.h b/runtime/online/udp.h
 index 5f9ce1e..2554a47 100644
 --- a/runtime/online/udp.h
@@ -5413,7 +6626,7 @@ index 0000000..03f41d7
 +    Picture Current(uint32_t windowHeight);
 +}
 diff --git a/runtime/platform.cpp b/runtime/platform.cpp
-index ddb7f7e..e0593f6 100644
+index ddb7f7e..a609e82 100644
 --- a/runtime/platform.cpp
 +++ b/runtime/platform.cpp
 @@ -30,6 +30,7 @@
@@ -5542,7 +6755,7 @@ index ddb7f7e..e0593f6 100644
  
  bool platform::ThreadReadyTime(uint32_t id, uint64_t& nanoseconds)
  {
-@@ -679,8 +747,14 @@ platform::Memory platform::MemoryState()
+@@ -679,8 +747,103 @@ platform::Memory platform::MemoryState()
      return memory;
  }
  
@@ -5555,8 +6768,114 @@ index ddb7f7e..e0593f6 100644
  void* platform::LoadedLibrary(const char* name) { return dlopen(name, RTLD_NOW | RTLD_NOLOAD); }
  void* platform::Symbol(void* library, const char* name) { return dlsym(library, name); }
 +#endif
++
++#endif
  
++// MW2_THREAD_TIMES=1 (Mac): the processor time of each busy thread for every picture the title makes, every five seconds. What else runs on
++// the machine changes how long a picture takes far more than it changes this.
++#if defined(__APPLE__)
++#include <mach/mach.h>
++#include <chrono>
++#include <map>
++#include <string>
++#include "log.h"
++void platform::ThreadTimes()
++{
++    static uint32_t frames = 0;
++    static auto then = std::chrono::steady_clock::now();
++    static std::map<uint64_t, uint64_t> before;
++    frames++;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - then < std::chrono::seconds(5)) return;
++    thread_act_array_t threads = nullptr;
++    mach_msg_type_number_t count = 0;
++    if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) return;
++    std::vector<std::pair<uint64_t, std::string>> spent;
++    std::map<uint64_t, uint64_t> after;
++    for (mach_msg_type_number_t i = 0; i < count; i++)
++    {
++        thread_extended_info_data_t info{};
++        thread_identifier_info_data_t who{};
++        mach_msg_type_number_t n = THREAD_EXTENDED_INFO_COUNT, m = THREAD_IDENTIFIER_INFO_COUNT;
++        if (thread_info(threads[i], THREAD_EXTENDED_INFO, thread_info_t(&info), &n) == KERN_SUCCESS &&
++            thread_info(threads[i], THREAD_IDENTIFIER_INFO, thread_info_t(&who), &m) == KERN_SUCCESS)
++        {
++            const uint64_t all = info.pth_user_time + info.pth_system_time;
++            after[who.thread_id] = all;
++            const auto was = before.find(who.thread_id);
++            char name[100];
++            std::snprintf(name, sizeof name, "%s (%.0f%% system)", info.pth_name[0] ? info.pth_name : "unnamed", all ? 100.0 * double(info.pth_system_time) / double(all) : 0.0);
++            spent.push_back({ all - (was == before.end() ? 0 : was->second), name });
++        }
++        mach_port_deallocate(mach_task_self(), threads[i]);
++    }
++    vm_deallocate(mach_task_self(), vm_address_t(threads), count * sizeof *threads);
++    before = std::move(after);
++    std::sort(spent.rbegin(), spent.rend());
++    std::string line;
++    for (size_t i = 0; i < spent.size() && i < 8; i++)
++    {
++        char text[140];
++        std::snprintf(text, sizeof text, "%s%s %.2f", i ? ", " : "", spent[i].second.c_str(), double(spent[i].first) / 1e6 / frames);
++        line += text;
++    }
++    LOGI("THREADS: %u pictures, ms of processor each: %s", frames, line.c_str());
++    frames = 0;
++    then = now;
++}
++// Not in a header: type 1 is { instructions, cycles } of the calling thread.
++extern "C" int thread_selfcounts(int type, void* buffer, size_t bytes);
++bool platform::SelfCounts(uint64_t (&counts)[2]) { return !thread_selfcounts(1, counts, sizeof counts); }
++void platform::Meter(bool begin, uint64_t draws)
++{
++    static const bool on = env::Flag("MW2_THREAD_TIMES");
++    if (!on) return;
++    static uint64_t from[2], sum[2], drawsThen = 0;
++    static auto then = std::chrono::steady_clock::now();
++    uint64_t now[2]{};
++    if (thread_selfcounts(1, now, sizeof now)) return;
++    if (begin) { from[0] = now[0]; from[1] = now[1]; return; }
++    sum[0] += now[0] - from[0]; sum[1] += now[1] - from[1];
++    const auto at = std::chrono::steady_clock::now();
++    if (at - then < std::chrono::seconds(5)) return;
++    // In play only: menus and loading draw little and build much.
++    static uint64_t all[3];
++    if (const uint64_t n = draws - drawsThen; n > 200'000)
++    {
++        all[0] += n; all[1] += sum[0]; all[2] += sum[1];
++        std::fprintf(stderr, "METER: so far in play %llu draws, %.0f instructions and %.0f cycles each\n", (unsigned long long)all[0], double(all[1]) / all[0], double(all[2]) / all[0]);
++    }
++    sum[0] = sum[1] = 0; drawsThen = draws; then = at;
++}
++#else
++void platform::ThreadTimes() {}
++void platform::Meter(bool, uint64_t) {}
++bool platform::SelfCounts(uint64_t (&)[2]) { return false; }
++#endif
++
++#if defined(MW3_PROFILE_MAKE)
++extern "C" int __llvm_profile_write_file(void);
++void platform::SaveProfile() { __llvm_profile_write_file(); }
++#else
++void platform::SaveProfile() {}
  #endif
+diff --git a/runtime/platform.h b/runtime/platform.h
+index 92f439a..b270176 100644
+--- a/runtime/platform.h
++++ b/runtime/platform.h
+@@ -17,6 +17,12 @@ namespace platform
+     bool IsMainThread();
+     // Up to fifteen characters are kept on Linux.
+     void SetThreadName(const char* name);
++    void ThreadTimes();   // MW2_THREAD_TIMES, once for each picture
++    // With it, round each batch the ring consumer executes: the instructions and processor cycles of a draw, which hardly depend on what
++    // else runs on the machine.
++    void Meter(bool begin, uint64_t draws);
++    bool SelfCounts(uint64_t (&counts)[2]);   // { instructions, cycles } of the calling thread; false where they cannot be had
++    void SaveProfile();   // a build that records one for the compiler (MW3_PROFILE=make): written now, as the program is left without a goodbye
+     // Background work that must not take time from the frame.
+     void LowerThreadPriority();
+     // Only the time nothing else wants.
 diff --git a/runtime/posix_compat.h b/runtime/posix_compat.h
 new file mode 100644
 index 0000000..691bdec
@@ -5820,10 +7139,10 @@ index 0f5dee3..df55ef7 100644
  // A map pack's animation trees and streamed files, as the multiplayer's
 diff --git a/runtime/tv_clock.cpp b/runtime/tv_clock.cpp
 new file mode 100644
-index 0000000..e68101f
+index 0000000..d3a8085
 --- /dev/null
 +++ b/runtime/tv_clock.cpp
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,175 @@
 +#include "tv_clock.h"
 +#include <algorithm>
 +#include <atomic>
@@ -5849,6 +7168,12 @@ index 0000000..e68101f
 +    int64_t g_waits[kFrames]; uint32_t g_waitCount = 0;   // each with the moves made until then added, so they stay comparable
 +    int64_t g_moved = 0, g_movedBefore[kBehind] = {}; uint32_t g_blanks = 0;
 +    int64_t g_margin = 0; bool g_behind = false; int g_calm = 0, g_repeats = 0; int64_t g_lastRepeat = 0;
++
++    // MW2_CATCH_UP=<tenths of a ms a frame> (40; 0 the way it was, up to 2 ms a frame from ten frames on): how fast the frames after a late one
++    // get back to where they were before it. Until then every one is shown a refresh later than it has to be: 28 ms from the pad to the screen
++    // where 20 is usual, for a second or two after each. MW2_CATCH_UP_AFTER=<frames> (4): how many are looked at first.
++    int64_t CatchUp() { static const int64_t most = int64_t(env::Number("MW2_CATCH_UP", 40)) * kMs / 10; return most; }
++    uint32_t CatchUpAfter() { static const uint32_t n = uint32_t(std::clamp<uint64_t>(env::Number("MW2_CATCH_UP_AFTER", 4), 1, 16)); return n; }
 +
 +    std::atomic<int> g_level{ 0 };
 +    std::mutex g_turnLock;
@@ -5892,6 +7217,9 @@ index 0000000..e68101f
 +    g_blank = now;
 +    if (shown == g_shown)
 +    {
++        // The waits before it are of frames a refresh less behind: kept, they say the ones after are cut too fine, and what was caught
++        // up is given away again over the next second.
++        if (CatchUp()) { g_waitCount = 0; g_behind = true; }
 +        // A picture twice: more room for a while, where it is the second in ten seconds. One alone is a burst of something new, and a
 +        // stall of several the title loading or building: no margin covers those.
 +        if (++g_repeats == 1 && g_calm > 30)
@@ -5947,7 +7275,20 @@ index 0000000..e68101f
 +    }
 +    // A late frame leaves the ones after it a whole refresh behind: gone within a few frames, not a second or two.
 +    constexpr uint32_t kLately = 10;
-+    if (g_waitCount >= kLately && Count(now) - g_lastRepeat > 180 * kMs)   // ten frames since
++    if (CatchUp())
++    {
++        const uint32_t since = g_waitCount, after = CatchUpAfter();
++        if (g_behind && since >= after)
++        {
++            // The shortest of the last few since, so that a frame that will be late again is not made later.
++            int64_t shortest = INT64_MAX;
++            for (uint32_t i = 1; i <= std::min(since, 8u); i++) shortest = std::min(shortest, g_waits[(g_waitCount - i) % kFrames]);
++            const int64_t spare = shortest - g_moved - g_margin;
++            if (spare > kMs) move = std::min(spare / 2 + kMs / 4, CatchUp());
++            else if (since >= after + 8) g_behind = false;
++        }
++    }
++    else if (g_waitCount >= kLately && Count(now) - g_lastRepeat > 180 * kMs)   // ten frames since
 +    {
 +        int64_t shortest = INT64_MAX;
 +        for (uint32_t i = 1; i <= kLately; i++) shortest = std::min(shortest, g_waits[(g_waitCount - i) % kFrames]);

@@ -28,14 +28,18 @@ Play the Xbox 360 version of Call of Duty: Modern Warfare 3 (2011) on a jailbrok
 
 ## Play with a friend
 
-In the Special Ops menu press Triangle, then Square, to see your friend code. One of you types the other's code, once. If the page says your router is strict, both of you do. Then pick the name in Friends and choose Invite to Game or Join Game.
+It is all in the game's own menus.
+
+1. In the Special Ops menu press Triangle (Friends), then Triangle again (Add Friend) to see your friend code. One of you types the other's code, once. If the page says your router is strict, both of you do.
+2. Press **Find Match**, both of you, and the match starts. Or make a Private Match, pick the name in Friends and choose Invite to Game. Your friend gets a box with Accept and Decline.
 
 Your code holds your internet address, so only give it to people you trust. Both of you should use the same version.
 
 ## Not tested yet
 
 - Two consoles in two homes. Two copies on one computer played together fine.
-- The way of finding your address that 0.2 adds, on a PS5. It works on a Mac.
+- What is new in 0.3, on a PS5: the online menus and the speed and delay work. They were built and checked on a Mac.
+- Finding your address without help from the router, on a PS5. It works on a Mac.
 - Long sessions, the campaign, Missions mode, and other firmware versions. Regular multiplayer is not part of this.
 
 ## More

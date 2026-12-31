@@ -2,6 +2,9 @@
 [ -n "$LOCKED" ] || { export LOCKED=1; exec flock /b/build.lock bash "$0" "$@"; }   # one build at a time in this tree
 # In the container: compiles, never links with CMake (link.sh does). build.sh [ninja targets]
 source /ps5/p8_port/sdk/toolchain/prospero.sh; unset DESTDIR
+# The runtime compiled for what real play does (pgo/mw3.proftext, recorded on the Mac; src/CMakeLists.txt, MW3_PROFILE). NOPROFILE=1 leaves it out.
+WANT=; if [ -z "${NOPROFILE:-}" ] && [ -f /ps5/mw3/pgo/mw3.proftext ]; then WANT=/b/profile-$(md5sum < /ps5/mw3/pgo/mw3.proftext | cut -c1-10).profdata; [ -f $WANT ] || llvm-profdata-20 merge -o $WANT /ps5/mw3/pgo/mw3.proftext; fi
+grep -q "^MW3_PROFILE:STRING=$WANT\$" /b/out/CMakeCache.txt || $CMAKE -DMW3_PROFILE=$WANT /b/out > /b/profile.log 2>&1 || tail -5 /b/profile.log
 [ $# -gt 0 ] || { ninja -C /b/out build.ninja > /dev/null 2>&1   # picks up new files before the list is made
 python3 - <<'P' > /b/list.txt
 import json

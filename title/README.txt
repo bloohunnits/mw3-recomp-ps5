@@ -1,4 +1,4 @@
-MW3 RECOMP for PS5 (test version 0.2)
+MW3 RECOMP for PS5 (test version 0.3)
 
 Plays your own copy of Call of Duty: Modern Warfare 3 (2011, Xbox 360, USA/Europe disc) on a jailbroken PS5, starting with Special Ops Survival.
 No game files are included. You need an .iso of your own disc.
@@ -8,8 +8,9 @@ No game files are included. You need an .iso of your own disc.
 3. Open MW3 Recomp. The first start sets itself up in a few minutes, then the game starts. This happens once.
 
 PLAY WITH A FRIEND
-In the Special Ops menu press Triangle (Friends), then Square. You see your friend code. One of you types the other's code, once.
-After that you find each other by yourselves: Friends, pick the name, Invite to Game or Join Game. To accept an invite, hold Square in a menu.
+In the Special Ops menu press Triangle (Friends), then Triangle again (Add Friend). You see your friend code. One of you types the other's code, once.
+After that you find each other by yourselves. Find Match looks for your friends' games: if both of you press it, the match starts.
+Or make a Private Match, open Friends, pick the name and choose Invite to Game. Your friend gets a Game Invite box with Accept and Decline.
 A friend you connect with can see your internet address, as in any game without a server in between. Only swap codes with people you know.
 The game asks your router to open one port while it runs. "Play with friends" in the settings turns all of this off.
 
