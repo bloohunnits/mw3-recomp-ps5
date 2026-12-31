@@ -1,0 +1,5 @@
+MW3 Recomp is GPL-3.0. The source code is available from whoever gave you this copy, on request.
+It is built on: mw3-recomp by yassinsolim (GPL-3.0); XenonRecomp by hedge-dev and contributors (MIT); MochiBuilder and ps5-clang by MochiKernel (GPL-3.0);
+PS5_Vulkan, PS5_PayloadSDK and PS5_Mesa by mihawk-99 and their authors; SDL (zlib); FFmpeg (LGPL-2.1 or later); LLVM and Clang 18 (Apache-2.0 with LLVM exceptions);
+gsc-tool by xensik (GPL-3.0); fmt, toml++, simde, xxHash, tiny-AES-c, libmspack, Dear ImGui's Roboto font (Apache-2.0), Montserrat (SIL OFL 1.1).
+The icon and pictures were drawn for this project. Call of Duty and Modern Warfare are trademarks of their owner, named only to say which disc is needed.

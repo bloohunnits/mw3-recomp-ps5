@@ -1,0 +1,19 @@
+# Never commit anything from the disc, or built from it
+*.iso
+*.xex
+*.xexp
+*.pe
+*.ff
+*.pak
+*.bik
+*.so
+*.o
+*.a
+*.elf
+*.bin
+*.dds
+*.zip
+/game/
+/ppc_mw3/
+__pycache__/
+.DS_Store
