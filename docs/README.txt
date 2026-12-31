@@ -8,11 +8,10 @@ No game files are included. You need an .iso of your own disc.
 3. Open MW3 Recomp. The first start builds the game in a few minutes, then the game starts. This happens once.
 
 PLAY WITH A FRIEND
-In the Special Ops menu press Triangle (Friends), then Triangle again (Add Friend). You see your friend code. One of you types the other's code, once.
-After that you find each other by yourselves. Find Match looks for your friends' games: if both of you press it, the match starts.
-Or make a Private Match, open Friends, pick the name and choose Invite to Game. Your friend gets a Game Invite box with Accept and Decline.
+Both of you: open Special Ops and choose Play with a friend. One of you types the other's code, once. Leave both games open; it can take a minute.
+Then pick your friend's name and press Cross. They get a Game Invite box and press Cross. When both names are in the lobby, choose Start Op.
 A friend you connect with can see your internet address, as in any game without a server in between. Only swap codes with people you know.
-The game asks your router to open one port while it runs. "Play with friends" in the settings turns all of this off.
+The game asks your router to open one port while it runs. To get through strict routers it also writes your internet address in BitTorrent's public address book, under a number made from your code. No files are shared. "Friend finder" in PS5 Settings turns that off, "Play with friends" turns off everything online.
 
 This is an unofficial fan project, not connected to or approved by the game's makers. Free software (GPL-3.0): see the legal folder inside PPSA99134.
 If setup stops, open the app again: it goes on where it was. The file setup.txt in the app's folder says what happened.

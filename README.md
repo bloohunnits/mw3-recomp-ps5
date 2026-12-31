@@ -15,7 +15,7 @@ You bring your own disc: Xbox 360, USA or Europe. No game files are included.
 
 - **See it in 4K.** The Xbox 360 drew this game at about 600 lines. Here it is sharp, with finer shadows and clearer ground.
 - **Made for 60 FPS.** Built for the PS5, not run through an emulator.
-- **Survival with a friend.** Swap a friend code once, then invite each other from the game's own menus. No PSN, no account, no server to shut down.
+- **Survival with a friend.** Choose **Play with a friend**, swap a code once, then one press opens a game and invites them. No PSN, no account, no server to shut down.
 - **Your choice of picture.** Resolution, edge smoothing, sharpening, shadows and aiming blur each have their own setting. Open **PS5 Settings** in the menus, or pause and press Triangle.
 - **PlayStation buttons** in the menus and hints, or the Xbox ones if you prefer.
 - **Plays from your `.iso`.** Nothing to unpack.

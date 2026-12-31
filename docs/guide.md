@@ -31,14 +31,35 @@ Rows in amber take effect the next time you open the game. The game remembers yo
 
 ## Play with a friend
 
-Survival for two, directly between two consoles. No PSN and no server. It is all in the game's own menus.
+Survival for two, directly between two consoles. No PSN, no account and no server of ours.
 
-1. In the Special Ops menu press **Triangle (Friends)**, then **Triangle** again **(Add Friend)** to see your friend code. It has 16 letters and digits. Some players have a longer one with 20: a code from an older version, or a home where another console already uses the usual port. Both kinds work. If yours is an old long one, **Get a new code** gives you a short one, but friends who typed the old one must type the new one.
-2. One of you types the other's code, once. If the page says your router is strict, both of you do.
-3. Press **Find Match**, both of you, and the match starts. Or make a Private Match, pick the name in Friends and choose Invite to Game. Your friend gets a box
-   with Accept and Decline.
+**Once:**
 
-The game asks your router to open one port while it runs. Your code holds your internet address, so only give it to people you trust. Both of you should use the same version.
+1. Both of you open the game, go to Special Ops and choose **Play with a friend**. You see your friend code there.
+2. One of you chooses **Enter a friend's code** and types the other's. Leave both games open. It can take up to a minute until the name appears with **Online** beside it.
+
+**Every time you want to play:**
+
+1. Choose **Play with a friend**, pick the name and press **Cross**. The game opens a Survival lobby and invites them.
+2. Your friend gets a **Game Invite** box and presses **Cross** to accept.
+3. When both names are in the lobby, whoever sent the invite chooses **Start Op**. **Change Op** picks another map.
+
+If your friend already has a game open, Cross joins it. **Square** removes a friend.
+
+**What the words beside a name mean:**
+
+| It says | What to do |
+|---|---|
+| Looking for them... | Ask them to open the game and leave it on. Give it a minute. |
+| No answer yet | Check that their game is open and the code is right. Then type each other's codes. |
+| Connecting... | Found. Wait a few seconds. |
+| Can't connect yet | Keep both games open and type each other's codes. If it stays, turn on UPnP in the router, then open the game again. A few internet providers do not allow direct connections at all. |
+| Not playing | They closed the game. They connect by themselves next time. |
+| Has an older / newer version | Both of you need the same version. |
+
+A code has 16 letters and digits, or 20 in some homes. Both kinds work.
+
+**What is sent where.** You and your friend connect to each other directly, so you can see each other's internet address. Only give your code to people you know. The game asks your router to open one port while it runs. To find each other through strict routers, the game also uses BitTorrent's public address book (its DHT): it writes your internet address there under a number made from your code. Nobody can tell from it what it is for without having the code. No files are shared and nothing is downloaded. **Friend finder** in PS5 Settings turns this off, and **Play with friends** turns off everything online.
 
 ## Updating and saves
 

@@ -34,6 +34,8 @@ namespace online::direct
         std::string name;   // empty until then
         bool here;          // connected now
         bool gaveCode;      // the player typed their code; else they typed the player's
+        bool found = false;   // not connected, but an address of theirs was found: they are playing, and a router is in the way
+        int trying = 0;       // seconds this has been tried for, in this run
         int release = 0;    // 1: they run a later version, -1: an earlier one; they cannot play together
     };
     std::vector<Known> Friends();

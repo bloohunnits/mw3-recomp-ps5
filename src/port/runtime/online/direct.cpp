@@ -14,8 +14,12 @@
 //
 // To be reached from outside, the port is opened by the router itself when it can (UPnP, NAT-PMP), as every console does. When it
 // cannot, a public address service (STUN) says what the address looks like from outside; two friends who both have each other
-// in their list then open the way by both sending (each Hello goes out every second).
+// in their list then open the way by both sending (each Hello goes out every second). For that both must know the other's
+// address, and the one whose code was typed does not: they meet in a public address book (finder.h), which also follows a
+// friend whose address changed.
 #include "direct.h"
+#include "dns_query.h"
+#include "finder.h"
 #include "../env.h"
 #include "../kernel/kernel.h"
 #include "../log.h"
@@ -161,6 +165,8 @@ namespace
         std::vector<sockaddr_in> at;    // where to knock: last heard first
         Key key{};
         uint32_t tag = 0;               // which secret, for a Hello's reader
+        std::vector<sockaddr_in> met;   // where the finder saw somebody with this secret, in this run
+        Clock::time_point since = Clock::now();
 
         // this run
         uint64_t theirs = 0;            // the number they gave for their run, proved fresh
@@ -178,6 +184,13 @@ namespace
             std::snprintf(text, sizeof text, "friend %011llx", static_cast<unsigned long long>(secret));
             key = online::lobby::KeyOf(text);
             tag = uint32_t(Take(online::lobby::Prove(key, { { "tag", 3 } }).data(), 4));
+        }
+        online::Finder::Hash Meeting() const
+        {
+            const Proof p = online::lobby::Prove(key, { { "meet", 4 } });
+            online::Finder::Hash h;
+            std::copy_n(p.begin(), h.size(), h.begin());
+            return h;
         }
         void At(const sockaddr_in& a)
         {
@@ -354,6 +367,7 @@ namespace
             for (uint32_t other = 0; other < 4; other++)   // other copies on this machine
                 if (other != slot) everyone_.push_back(Address(address_ ? address_ : INADDR_LOOPBACK, uint16_t(sharedPort_ + 1 + other)));
             Load();
+            StartFinder();
             LOGI("online: friends on port %u, %zu known", port_, links_.size());
             { std::lock_guard g(g_oneLock); g_one = this; }
             work_ = std::thread([this] { Work(); });
@@ -375,7 +389,8 @@ namespace
         bool SendAll(const void* bytes, size_t size) override
         {
             std::lock_guard g(lock_);
-            for (Link& link : links_) if (link.up) SendData(link, bytes, size);
+            for (const auto& same : People())
+                for (const size_t i : same) if (links_[i].up) { SendData(links_[i], bytes, size); break; }   // once to each
             if (home_) for (const sockaddr_in& to : everyone_) SendHome(to, bytes, size);
             return true;   // nobody being there is not a failure
         }
@@ -408,10 +423,11 @@ namespace
             std::lock_guard g(lock_);
             if (link.secret == secret_) return direct::Added::Own;
             for (Link& have : links_)
-                if (have.secret == link.secret) { have.At(link.at[0]); Save(); return direct::Added::Already; }
+                if (have.secret == link.secret) { have.At(link.at[0]); have.since = eager_ = Clock::now(); Save(); return direct::Added::Already; }
             if (links_.size() >= kMostFriends) links_.erase(links_.begin());
             links_.push_back(std::move(link));
             Save();
+            eager_ = Clock::now();
             LOGI("online: a friend was added by code");
             return direct::Added::Yes;
         }
@@ -419,16 +435,38 @@ namespace
         {
             std::lock_guard g(lock_);
             std::vector<direct::Known> out;
-            for (const Link& link : links_) out.push_back({ link.id, link.name, link.up, link.typed, Clock::now() - link.heard < 15s ? link.release : 0 });
+            for (const auto& same : People())
+            {
+                direct::Known one{};
+                one.trying = 1 << 30;
+                for (const size_t i : same)
+                {
+                    const Link& link = links_[i];
+                    if (link.id) one.id = link.id;
+                    if (!link.name.empty() && (one.name.empty() || link.up)) one.name = link.name;
+                    one.here |= link.up;
+                    one.gaveCode |= link.typed;
+                    // From another home: one with this home's address may be this copy, seen as the router shows it.
+                    one.found |= std::any_of(link.met.begin(), link.met.end(), [&](const sockaddr_in& at) { return at.sin_addr.s_addr != outside_.sin_addr.s_addr; });
+                    one.trying = std::min(one.trying, int(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - link.since).count()));
+                    if (Clock::now() - link.heard < 15s && link.release) one.release = link.release;
+                }
+                out.push_back(std::move(one));
+            }
             return out;
         }
         void Remove(size_t index)
         {
             std::lock_guard g(lock_);
-            if (index >= links_.size()) return;
-            // One who came by the player's code still has it: kept out by number until the code is changed.
-            if (!links_[index].typed && links_[index].id) blocked_.push_back(links_[index].id);
-            links_.erase(links_.begin() + long(index));
+            const auto people = People();
+            if (index >= people.size()) return;
+            for (size_t i = people[index].size(); i--;)
+            {
+                const auto link = links_.begin() + long(people[index][i]);
+                // One who came by the player's code still has it: kept out by number until the code is changed.
+                if (!link->typed && link->id) blocked_.push_back(link->id);
+                links_.erase(link);
+            }
             Save();
         }
         void NewCode()
@@ -441,6 +479,18 @@ namespace
         }
 
     private:
+        // Two who typed each other's codes know each other by both, each with its own key: one friend all the same. Which links are whose.
+        std::vector<std::vector<size_t>> People() const
+        {
+            std::vector<std::vector<size_t>> out;
+            for (size_t i = 0; i < links_.size(); i++)
+            {
+                const auto same = std::find_if(out.begin(), out.end(), [&](const auto& one) { return links_[i].id && links_[one[0]].id == links_[i].id; });
+                if (same == out.end()) out.push_back({ i }); else same->push_back(i);
+            }
+            return out;
+        }
+
         struct Packet { uint64_t from; std::vector<uint8_t> bytes; Clock::time_point due; };
 
         void Mine(uint64_t secret)
@@ -451,6 +501,7 @@ namespace
             mine.Keyed();
             myKey_ = mine.key;
             myTag_ = mine.tag;
+            mine_ = mine;
         }
 
         // friends.txt: "secret <hex>", "blocked <hex>", "friend <typed> <secret> <id> <address>[,address] <name to the end>"
@@ -519,6 +570,61 @@ namespace
             std::memcpy(out + kHead, bytes, size);
             return udp::SendDatagram(own_, out, kHead + size, to);
         }
+        // --- the address book
+
+        void StartFinder()
+        {
+            finds_ = env::Number("MW2_FRIENDS_FINDER", 1) != 0;
+            if (!finds_) return;
+            finder_.send = [this](const void* bytes, size_t size, const sockaddr_in& to) { udp::SendDatagram(own_, bytes, size, to); };
+            // MW2_FRIENDS_SEED=address:port: the only one asked first, for a test at home
+            sockaddr_in a{};
+            const char* seed = env::Text("MW2_FRIENDS_SEED");
+            const bool test = seed && ReadAddress(seed, a);
+            finder_.usable = [test](const sockaddr_in& at) { return test || !Private(ntohl(at.sin_addr.s_addr)); };
+            finder_.found = [this](const online::Finder::Hash& what, const sockaddr_in& at) { Met(what, at); };
+            if (test) return finder_.Seed(a);
+            std::ifstream in(Book());
+            for (std::string line; std::getline(in, line);) if (ReadAddress(line, a)) finder_.Seed(a);
+            for (const char* one : { "212.129.33.59:6881", "87.98.162.88:6881", "185.157.221.247:25401" }) if (ReadAddress(one, a)) finder_.Seed(a);
+            nameAsked_ = uint16_t(Random());
+            const auto ask = dns::Query(nameAsked_, "router.bittorrent.com");
+            udp::SendDatagram(own_, ask.data(), ask.size(), Address(0x01010101, 53));
+        }
+        static std::filesystem::path Book() { return kernel::SaveRoot() / "finder.txt"; }
+        void Met(const online::Finder::Hash& what, const sockaddr_in& at)
+        {
+            if (SameAddress(at, outside_)) return;   // this copy itself
+            const auto add = [&](Link& link) {
+                if (std::any_of(link.met.begin(), link.met.end(), [&](const sockaddr_in& b) { return SameAddress(at, b); })) return;
+                if (link.met.size() >= 8) link.met.erase(link.met.begin());
+                link.met.push_back(at);
+                LOGI("online: the finder has an address for %s", &link == &mine_ ? "one who has this code" : "a friend");
+            };
+            if (mine_.Meeting() == what) return add(mine_);
+            for (Link& link : links_) if (link.typed && !link.up && link.Meeting() == what) add(link);
+        }
+        // Often while somebody is awaited, seldom once a friend is here: a match is not to be disturbed. Under lock_.
+        void Find(Clock::time_point now)
+        {
+            if (!finds_ || !outside_.sin_port) return;
+            if (now - wanted_ > 1s)
+            {
+                wanted_ = now;
+                bool here = false;
+                std::vector<online::Finder::Hash> all{ mine_.Meeting() };
+                for (const Link& link : links_) { here |= link.up; if (link.typed && !link.up) all.push_back(link.Meeting()); }
+                finder_.Want(all, here ? 600s : now - eager_ < 600s ? 15s : 60s);
+            }
+            finder_.Tick(now);
+            if (!kept_ && finder_.Known() >= 16)
+            {
+                kept_ = true;
+                std::ofstream out(Book(), std::ios::trunc);
+                for (const sockaddr_in& at : finder_.Good()) out << Text(at) << '\n';
+            }
+        }
+
         bool SendData(Link& link, const void* bytes, size_t size)
         {
             if (size + kHead + 8 + kDataProof > kLargest) return false;
@@ -632,7 +738,7 @@ namespace
             for (Link& link : links_)
             {
                 if (!link.up || link.id != id) continue;
-                if (!Proved(link.session, bytes, size, kDataProof)) return;
+                if (!Proved(link.session, bytes, size, kDataProof)) continue;   // by the other code of the two, perhaps
                 if (counter > link.newest)
                 {
                     const uint64_t by = counter - link.newest;
@@ -679,6 +785,12 @@ namespace
                     if (got < 0) break;
                     const size_t size = size_t(got);
                     if (size >= 20 && Take(bytes + 4, 4) == 0x2112A442 && bytes[0] == 1 && bytes[1] == 1) { Seen(bytes, size); continue; }
+                    if (finds_ && bytes[0] == 'd' && finder_.Heard(bytes, size, from)) continue;
+                    if (finds_ && ntohs(from.sin_port) == 53)
+                    {
+                        for (uint32_t host : dns::Addresses(bytes, size, nameAsked_)) finder_.Seed(Address(ntohl(host), 6881));
+                        continue;
+                    }
                     if (size < kHead || bytes[0] != 'M' || bytes[1] != '3' || bytes[2] != 'F') continue;
                     if (bytes[3] == kHello && size == kHelloSize) Hello(bytes, from);
                     else if (bytes[3] == kData && size > kHead + 8 + kDataProof) Data(bytes, size, from);
@@ -706,18 +818,34 @@ namespace
                     std::lock_guard g(lock_);
                     Drain();
                     const auto now = Clock::now();
+                    Find(now);
+                    // Whoever has this player's code and was found: knocked at, so that a strict router here lets them in.
+                    if (!mine_.met.empty() && now - mine_.said >= 1s)
+                    {
+                        mine_.said = now;
+                        for (const sockaddr_in& to : mine_.met)
+                            if (std::none_of(links_.begin(), links_.end(), [&](const Link& link) { return link.up && SameAddress(link.now, to); })) SayHello(mine_, to);
+                    }
                     for (Link& link : links_)
                     {
                         if (link.up && now - link.heard > kGone)
                         {
                             link.up = false;
+                            link.met.clear();
+                            link.since = eager_ = now;
                             LOGI("online: %s is away", link.name.c_str());
                         }
                         const auto every = link.up ? 2000ms : now - began < 60s || now - link.answered < 30s ? 1000ms : 5000ms;
                         if (now - link.said < every) continue;
                         link.said = now;
                         if (link.up) SayHello(link, link.now);
-                        else for (const sockaddr_in& to : link.at) SayHello(link, to);
+                        else
+                        {
+                            for (const sockaddr_in& to : link.at) SayHello(link, to);
+                            for (const sockaddr_in& to : link.met) SayHello(link, to);
+                            // Perhaps somebody who is here already, by this player's code.
+                            if (!link.id) for (const Link& other : links_) if (other.up) SayHello(link, other.now);
+                        }
                     }
                 }
                 std::this_thread::sleep_for(50ms);
@@ -872,6 +1000,11 @@ namespace
         bool home_ = true, opened_ = false, seen_ = false;
         uint64_t id_ = 0, number_ = 0, secret_ = 0;
         Key myKey_{};
+        Link mine_;                     // the player's own code, as a friend of nobody yet
+        online::Finder finder_;
+        bool finds_ = false, kept_ = false;
+        uint16_t nameAsked_ = 0;
+        Clock::time_point eager_ = Clock::now(), wanted_{};
         uint32_t myTag_ = 0;
         std::string name_;
         std::vector<Link> links_;

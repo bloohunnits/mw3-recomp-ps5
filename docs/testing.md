@@ -12,8 +12,9 @@
 
 - New in 0.4: the setup screens with the film and pictures of a real disc, the PlayStation buttons in menus, pause and friends pages, and the settings page.
 - New in 0.5: PS5 Settings in both menus, also after a match, and the shorter friend code typed on one copy to reach the other. Friends from before stayed connected.
+- New in 0.6: two copies met with one code typed and a useless address in it, through a stand-in for the public address book. One press opened the lobby and invited; codes typed both ways show one friend.
 - Two copies on one Mac: friend codes, invites, Find Match, a match together, down and revive, results, Play Again, and one player leaving.
 - The setup's own converter: every file the same as the version the port was made with. The setup's own compiler: every piece of the game compiled.
 - A whole build with `build.sh`. The public sources and the finished PS5 toolchain came from copies on the same computer, so downloading and building those was not part of the test.
 
-**Not tested:** the 0.5 changes on a PS5, two consoles in two homes, PS5 Pro, other firmware versions, long sessions, the campaign and Missions mode. Regular multiplayer is not part of this.
+**Not tested:** the 0.5 and 0.6 changes on a PS5, two consoles in two homes, PS5 Pro, other firmware versions, long sessions, the campaign and Missions mode. Regular multiplayer is not part of this.

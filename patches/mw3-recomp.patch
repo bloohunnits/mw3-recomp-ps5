@@ -2789,7 +2789,7 @@ index 1b332bc..e5de44a 100644
              for (uint32_t at = 0; at < copy.size; at += 2 * kStripe)
                  std::memmove(to + at, from + at, kStripe);
 diff --git a/runtime/kernel/input.cpp b/runtime/kernel/input.cpp
-index 0d74bbe..f0498ab 100644
+index 0d74bbe..58353f5 100644
 --- a/runtime/kernel/input.cpp
 +++ b/runtime/kernel/input.cpp
 @@ -1,3 +1,6 @@
@@ -2837,7 +2837,7 @@ index 0d74bbe..f0498ab 100644
          const bool guided = guide::Input(user, picking ? uint16_t(0) : held) || picking;
 -        const bool taken = signin::Input(user, guided ? uint16_t(0) : held) || guided;
 +#ifdef T_SAFE_AREA_MENU
-+        const bool set = user == 0 && !guided && (graphics_page::Input(held, safe_area::SettingsFrom(base)) | friend_code_page::Input(held, safe_area::OnFriends(base)));
++        const bool set = user == 0 && !guided && (graphics_page::Input(held, safe_area::SettingsFrom(base)) | friend_code_page::Input(held, safe_area::OnFriends(base), native_panel::Offered(base) == native_panel::Offer::Play));
 +#else
 +        const bool set = false;
 +#endif

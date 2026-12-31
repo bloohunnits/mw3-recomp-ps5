@@ -73,6 +73,8 @@ namespace
           { { 0, "Off" }, { 1, "On (original)" } }, [](int v) { live::SetDepthOfField(v != 0); }, 0, 0, 0, 1 },
         { "MW2_ONLINE", "Play with friends", "Straight to people who have your code; off, nothing is sent",
           { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
+        { "MW2_FRIENDS_FINDER", "Friend finder", "Gets past strict routers with a public address book",
+          { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
         { "MW2_UNLOCK_ALL", "Everything unlocked", "All maps and shop items; off, your own rank opens them",
           { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
         { "MW2_BUTTONS", "Button pictures", "The buttons the game shows in its menus and hints",

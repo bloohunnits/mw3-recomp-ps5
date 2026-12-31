@@ -21,9 +21,12 @@ namespace native_panel
     void Hide();
     bool Lost();                        // once: the title closed it by itself
     bool Front(unsigned char* base);    // it is the menu in front
-    // Where the title's menus offer this program's settings: the row of the Special Ops menu is chosen, or the first screen with its X.
-    enum class Offer : uint8_t { None, Row, Prompt };
+    // Where the title's menus offer this program's settings: the row of the Special Ops menu is chosen, or the
+    // first screen with its X; and Play, the row that opens the friends to play with.
+    enum class Offer : uint8_t { None, Row, Prompt, Play };
     Offer Offered(unsigned char* base);
+    // Closes the title's Friends pages with the panel, for a lobby to open.
+    void Leave();
     bool InMenus();                     // the title is at its Special Ops menus, in no game and no question of its own
     // On the title's own thread, once a frame.
     void Frame(PPCContext& ctx, unsigned char* base);

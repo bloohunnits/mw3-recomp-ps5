@@ -1,5 +1,6 @@
 // The page of friend codes (friend_code_page.h).
 #include "friend_code_page.h"
+#include "console.h"
 #include "env.h"
 #include "log.h"
 #include "native_panel.h"
@@ -37,6 +38,34 @@ namespace
     uint64_t g_fromId = 0;
     std::map<uint64_t, bool> g_answered;   // the invitations shown, until they are gone
     std::chrono::steady_clock::time_point g_told{};
+
+    // Playing with a friend by one press: a private Survival lobby is opened, and they are invited once it is there.
+    uint64_t g_with = 0;
+    std::string g_withName;
+    bool g_hosted = false;
+    std::chrono::steady_clock::time_point g_asked{};
+
+    void Pop(const std::string& header, const std::string& line) { toast::Show(toast::Compose(header, line, {}, toast::HeightFor(toast::WindowHeight()))); }
+
+    // How it stands with a friend: a word or two beside the name, and what to do about it below.
+    struct Standing { std::string brief, first, second; bool gold = false; };
+    Standing How(const direct::Known& one)
+    {
+        const std::string name = one.name.empty() ? "them" : one.name;
+        const direct::Reach reach = direct::Reachable();
+        if (one.here) return { "Online", "Press @ to play with " + name + ".", "It opens a Survival game and invites them.", true };
+        if (one.release > 0) return { "Has a newer version", "You need the newer version of MW3 Recomp", "to play with " + name + ".", true };
+        if (one.release < 0) return { "Has an older version", "Ask " + name + " to update MW3 Recomp.", "You both need the same version.", true };
+        if (reach == direct::Reach::Home || reach == direct::Reach::Off) return { "You are offline", "Your PS5 can't reach the internet from the game.", "Check its connection, then open the game again." };
+        if (!one.name.empty()) return { "Not playing", name + " is not in the game right now.", "They connect by themselves when they open it." };
+        if (one.found && one.trying > 25)
+            return { "Can't connect yet", "Found them, but a router seems to be in the way. Keep both games open.",
+                     reach == direct::Reach::Open ? "If it stays: they type your code too, or turn on UPnP in their router." : "If it stays: turn on UPnP in one of your routers, then open the game again.", true };
+        if (one.found) return { "Connecting...", "Found them. Connecting your consoles now.", "", true };
+        if (one.trying < 40) return { "Looking for them...", "Ask them to open MW3 Recomp and leave it on.", "Finding each other can take half a minute." };
+        if (reach == direct::Reach::Maybe) return { "No answer yet", "Is their game open? Then your router may be strict:", "ask them to type your code too." };
+        return { "No answer yet", "Ask them to open MW3 Recomp. If it is open,", "check the code with them, or type each other's." };
+    }
 
     void Say(std::string text) { g_said = std::move(text); g_version++; }
 
@@ -114,7 +143,20 @@ namespace
         g_focus = std::min(g_focus, lines - 1);
         if (pressed & (kUp | kDown)) { g_focus = (g_focus + ((pressed & kDown) ? 1 : lines - 1)) % lines; g_sure = false; Say(""); }
         if (pressed & (kB | kStart | kBack)) return Shut(buttons);
-        if (!(pressed & kA)) return;
+        const bool person = g_focus >= kFirstFriend;
+        if (person && (pressed & kA))
+        {
+            const auto& one = friends[size_t(g_focus - kFirstFriend)];
+            if (!one.here) return Say("");   // why not stands below already
+            g_with = one.id;
+            g_withName = one.name;
+            g_hosted = false;
+            g_asked = std::chrono::steady_clock::now();
+            Shut(buttons);
+            native_panel::Leave();
+            return;
+        }
+        if (!(pressed & (person ? kX : kA))) return;
         if (g_focus == kAdd || g_focus == kNameRow)
         {
             g_view = g_focus == kAdd ? View::Code : View::Name;
@@ -125,7 +167,7 @@ namespace
         if (!g_sure)
         {
             g_sure = true;
-            return Say(g_focus == kNew ? "Everyone who has your code now must get the new one. A again to do it" : "A again to remove them");
+            return Say(g_focus == kNew ? "Everyone who has your code now must get the new one. Press again to do it" : "Press again to remove them");
         }
         g_sure = false;
         if (g_focus == kNew) { direct::NewCode(); Say("You have a new code"); }
@@ -136,7 +178,7 @@ namespace
     std::string Now(const std::vector<direct::Known>& friends)
     {
         std::string now = direct::MyCode() + char('0' + int(direct::Reachable()));
-        for (const auto& one : friends) now += one.name + (one.here ? '+' : one.release ? 'v' : '-');
+        for (const auto& one : friends) now += one.name + How(one).brief;
         return now;
     }
 }
@@ -172,7 +214,52 @@ static void LookForInvites()
     }
 }
 
-static bool Take(uint16_t buttons, bool friends)
+// A friend who comes while the player is at the menus is told of, and the friend chosen to play with gets the lobby and the invitation.
+static void Together()
+{
+    static uint32_t reads = 0;
+    if (++reads % 16) return;
+    static std::map<uint64_t, bool> was;
+    const auto friends = direct::Friends();
+    std::lock_guard lock(g_lock);
+    for (const auto& one : friends)
+    {
+        if (!one.id) continue;
+        if (one.here && !was[one.id] && !g_open && !g_with && native_panel::InMenus()) Pop(one.name + " is online", "Special Ops, Play with a friend");
+        was[one.id] = one.here;
+    }
+    auto* service = online::Get();
+    if (!g_with || !service) return;
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<online::Service::Here> here;
+    service->PlayersHere(here);
+    const auto them = std::find_if(here.begin(), here.end(), [](const auto& one) { return one.id == g_with; });
+    if (now - g_asked > std::chrono::seconds(25))
+    {
+        Pop("Could not invite " + g_withName, "Try again, or use Private Match");
+        g_with = 0;
+    }
+    else if (them == here.end()) return;
+    else if (!g_hosted && them->joinable && service->JoinPeer(g_with)) { Pop("Joining " + g_withName, "They have a game open"); g_with = 0; }
+    else if (!g_hosted && !service->InviteFriend(g_with))
+    {
+        // What the title's Private Match and Survival do, one after the other.
+        g_hosted = true;
+        LOGI("friends: a lobby is opened for %s", g_withName.c_str());
+        for (const char* one : { "set arcademode 0", "set arcademode_full 0", "set start 0", "set solo_play 0", "set ui_last_opened_group 0", "set ui_skip_level_select 0", "set ui_online_coop 1",
+                                 "set coop_matching_type_search 0", "set so_survival 1", "set specops_map_groupnum 1", "set specops_map_itemnum 0", "set so_ophud_player0 0", "set so_ophud_player1 0",
+                                 "xrequirelivesignin", "stopPrivateListen", "coopStopSearch", "set arcademode_lives 2", "set arcademode_combined_score 0", "set splitscreen 0", "set mblur_enable 0",
+                                 "startPrivateListen", "set coop_mapName so_survival_mp_paris", "set coop_localUserChoiceMapName so_survival_mp_paris" })
+            console::RunNow(one);
+    }
+    else if (!g_hosted || service->InviteFriend(g_with))
+    {
+        Pop("Invited " + g_withName, "Choose Start Op when they are here");
+        g_with = 0;
+    }
+}
+
+static bool Take(uint16_t buttons, bool friends, bool row)
 {
     std::lock_guard lock(g_lock);
     uint16_t pressed = buttons & ~g_held;
@@ -188,15 +275,16 @@ static bool Take(uint16_t buttons, bool friends)
     if (!g_open)
     {
         friends = friends && direct::Reachable() != direct::Reach::Off;
+        row = row && native_panel::Ready();
         const bool native = native_panel::Ready();
         if (friends && !g_was && !native) Tell();
         g_was = friends;
         if (g_swallow) { g_swallow = buttons != 0; return true; }
-        if (!friends || !(pressed & (native ? kY : kX)) || !screen::Claim(screen::Which::Codes)) return false;
+        if (!(row ? pressed & kA : friends && (pressed & (native ? kY : kX))) || !screen::Claim(screen::Which::Codes)) return false;
         if (g_name.empty()) g_name = online::Inputs().name ? *online::Inputs().name : online::Inputs().profileName;
         g_open = true;
         g_view = View::List;
-        g_focus = 0;
+        g_focus = row && !direct::Friends().empty() ? int(kFirstFriend) : 0;
         g_sure = false;
         Say("");
         LOGI("friends: the page of codes opens");
@@ -250,14 +338,15 @@ static void ShowNative()
     }
     else if (g_view == View::List)
     {
-        say("ADD FRIEND", -266, 22, 532, kWhite, 0.5f, Side::Middle, Font::Title);
+        say("PLAY WITH A FRIEND", -266, 22, 532, kWhite, 0.5f, Side::Middle, Font::Title);
         const std::string code = direct::MyCode();
         const direct::Reach reach = direct::Reachable();
         say("Your friend code", kLeftSide, 50, kWideText, kDim);
-        say(!code.empty() ? code : reach == direct::Reach::Home ? "Still trying..." : "One moment...", kLeftSide, 72, kWideText, kGold, 0.55f);
+        say(!code.empty() ? code : reach == direct::Reach::Off ? "Off" : reach == direct::Reach::Home ? "Still trying..." : "One moment...", kLeftSide, 72, kWideText, kGold, 0.55f);
         say(reach == direct::Reach::Open    ? "Give it to a friend, or enter theirs. One of you is enough."
-            : reach == direct::Reach::Maybe ? "Your router is strict: give yours to your friend and enter theirs too."
-            : reach == direct::Reach::Home  ? "Your internet address was not found yet. You can still enter a friend's code."
+            : reach == direct::Reach::Maybe ? "Give it to a friend, or enter theirs. Your router is strict, so it can take a minute."
+            : reach == direct::Reach::Home  ? "Your PS5 can't reach the internet from the game. Check its connection."
+            : reach == direct::Reach::Off   ? "Turned off. You can turn on Play with friends in PS5 Settings."
                                             : "Finding your address",
             kLeftSide, 96, kWideText, kDim, 0.33f);
         float top = 124;
@@ -273,15 +362,25 @@ static void ShowNative()
         top += 6;
         say("Friends", kLeftSide, top, kWideText, kDim);
         top += 22;
-        constexpr int kSeen = 5;
+        constexpr int kSeen = 4;
         const int count = int(friends.size()), at = g_focus - kFirstFriend, first = std::clamp(at - kSeen + 1, 0, std::max(0, count - kSeen));
         if (!count) say("Nobody yet. Players in your home show up by themselves.", kLeftSide, top, kWideText, kDim, 0.33f);
         for (int i = first; i < std::min(count, first + kSeen); i++)
-            row(friends[i].name.empty() ? "New friend" : friends[i].name, friends[i].here ? "Online" : friends[i].release ? (friends[i].release > 0 ? "Newer version, update yours" : "Older version, needs an update") : friends[i].name.empty() ? "Waiting for them" : "Away",
-                i == at, friends[i].here || friends[i].release ? kGold : kDim);
+        {
+            const Standing how = How(friends[i]);
+            row(friends[i].name.empty() ? "New friend" : friends[i].name, how.brief, i == at, how.gold ? kGold : kDim);
+        }
+        if (g_said.empty() && at >= 0 && at < count)
+        {
+            Standing how = How(friends[at]);
+            if (const size_t glyph = how.first.find('@'); glyph != std::string::npos) how.first.replace(glyph, 1, "\x01");
+            say(how.first, kLeftSide, 326, kWideText, kGold, 0.33f);
+            say(how.second, kLeftSide, 343, kWideText, kGold, 0.33f);
+        }
         say(g_said, kLeftSide, 340, kWideText, kGold, 0.33f);
         button("Back", "@PLATFORM_BACK_BUTTON", 262);
-        button(g_focus >= kFirstFriend ? "Remove" : "Select", "@PLATFORM_NAVBAR_BUTTON_FOCUSED_SELECTBUTTON", 192);
+        if (at < 0 || (at < count && friends[at].here)) button(at < 0 ? "Select" : "Play", "@PLATFORM_NAVBAR_BUTTON_FOCUSED_SELECTBUTTON", 192);
+        if (at >= 0) button("Remove", "\x03", at < count && friends[at].here ? 122 : 192);
     }
     else
     {
@@ -324,10 +423,11 @@ void friend_code_page::Open()
     Say("");
 }
 
-bool friend_code_page::Input(uint16_t buttons, bool friends)
+bool friend_code_page::Input(uint16_t buttons, bool friends, bool row)
 {
     LookForInvites();
-    const bool taken = Take(buttons, friends);
+    Together();
+    const bool taken = Take(buttons, friends, row);
     ShowNative();
     // A run without a window, for a test, keeps the page's pictures all the same.
     static const bool unseen = env::Text("MW2_DUMP_FRAMES") && env::Text("MW2_WINDOW") && !env::Flag("MW2_WINDOW");
@@ -385,7 +485,7 @@ bool friend_code_page::Picture(uint32_t windowHeight, screen::Image& image)
             const screen::Colour colour = row(top, i == at);
             sheet.Text(Font::Entry, 28, top + 1, colour, friends[i].name.empty() ? "New friend" : friends[i].name);
             sheet.Text(Font::Entry, 330, top + 1, friends[i].here ? screen::kAmber : colour,
-                       friends[i].here ? "Online" : friends[i].release ? (friends[i].release > 0 ? "Newer version, update yours" : "Older version, needs an update") : friends[i].name.empty() ? "Waiting for them" : "Away");
+                       How(friends[i]).brief);
         }
         sheet.Text(Font::Small, 28, 398, screen::kAmber, g_said);
         sheet.Buttons(434, { { "A", g_focus >= kFirstFriend ? "Remove" : "Choose" }, { "B", "Back" } });
