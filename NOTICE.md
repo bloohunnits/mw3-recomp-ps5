@@ -1,14 +1,44 @@
 # Credits and licenses
 
-This repository is licensed under the GNU GPL, version 3 (see [LICENSE](LICENSE)), like the project it changes. Files that name another license keep it.
+The build downloads each project below from its own page, at the version in `tools/versions.sh`. They keep their own licenses.
 
-- **[mw3-recomp](https://github.com/yassinsolim/mw3-recomp)** by yassinsolim, PaulCombal, GuruMachanica and contributors (GPL-3.0). `patches/mw3-recomp.patch` changes it, starting from commit `d2aa77d`.
-- **[XenonRecomp](https://github.com/hedge-dev/XenonRecomp)** by hedge-dev and contributors (MIT)
-- **[ps5-clang and MochiBuilder](https://github.com/MochiKernel)** by MochiKernel (GPL-3.0)
-- **PS5_Vulkan, PS5_PayloadSDK and PS5_Mesa** by mihawk-99 and their authors
-- **[PS5_SwitchWaker](https://github.com/griches/PS5_SwitchWaker)** by griches: the SDL drivers in `ps5/sdl3-ps5` (see the readme there)
-- **[project8-ps5](https://github.com/bloohunnits/project8-ps5)**: the first-time setup was adapted from it
-- **SDL** (zlib), **FFmpeg** (LGPL-2.1 or later), **LLVM and Clang 18** (Apache-2.0 with LLVM exceptions), **gsc-tool** by xensik (GPL-3.0), **stb** (public domain or MIT), fmt, toml++, simde, xxHash, tiny-AES-c, libmspack
-- **Fonts:** Roboto (Apache-2.0), Montserrat (SIL OFL 1.1)
+| Project | Part | License |
+|---|---|---|
+| [yassinsolim/mw3-recomp](https://github.com/yassinsolim/mw3-recomp) by yassinsolim, PaulCombal, GuruMachanica and contributors | The Xbox 360 layer. `patches/mw3-recomp.patch` changes it, `src/port` adds to it | GPL-3.0: `licenses/mw3-recomp-NOTICE.txt` |
+| [hedge-dev/XenonRecomp](https://github.com/hedge-dev/XenonRecomp) | The converter, also inside the setup | MIT, its disassembler (from GNU binutils) GPL-2.0-or-later |
+| [mihawk-99/PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan) | Vulkan on PS5, the link recipe and the packaging tool. `src/app/app_crt_trace.cpp` and `tools/app.sh` are based on it (copyright BlackBearReloaded and Mihawk-99) | GPL-3.0-or-later |
+| [mihawk-99/PS5_Mesa](https://github.com/mihawk-99/PS5_Mesa) | The graphics driver (Mesa RADV) | Mostly MIT, see its `licenses` folder |
+| [mihawk-99/PS5_PayloadSDK](https://github.com/mihawk-99/PS5_PayloadSDK), from [ps5-payload-dev/sdk](https://github.com/ps5-payload-dev/sdk) | PS5 SDK for homebrew. No Sony SDK file is used | GPL-3.0-or-later |
+| [libsdl-org/SDL](https://github.com/libsdl-org/SDL) 3 | Sound, controller and window | Zlib |
+| [FFmpeg](https://ffmpeg.org), [has207's branch](https://github.com/has207/FFmpeg) | Decodes the game's sound, and in the setup the films on your disc (Bink) | LGPL-2.1-or-later |
+| [xensik/gsc-tool](https://github.com/xensik/gsc-tool) | Reads the game's scripts | GPL-3.0 |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | Vulkan | Apache-2.0 or MIT |
+| fmt, toml++, simde, xxHash, tiny-AES-c, TinySHA1, libmspack | Parts of the converter | See `licenses/third-party`. libmspack is LGPL-2.1 |
+| [LLVM](https://github.com/llvm/llvm-project) libc++, [libiconv](https://www.gnu.org/software/libiconv/), [zlib](https://github.com/madler/zlib) | Runtime libraries | Apache-2.0 with LLVM exception, LGPL-2.1, Zlib |
 
-The icon and pictures were drawn for this project. Call of Duty and Modern Warfare are trademarks of their owner, named only to say which disc is needed.
+Parts of these are in this project's own files:
+
+- [MochiBuilder](https://github.com/MochiKernel/MochiBuilder), GPL-3.0, changed for this game: `src/split/game_loader*`, `src/split/game.ld`, and in `src/setup` the compiler and linker calls, `fast_heap`, `missing`, `screen` and the text part of `loading`.
+- [dread-ps5](https://github.com/ayanemran/dread-ps5), GPL-3.0: how the compiler and linker run inside a PS5 app (`src/setup/compiler_files.cpp`, `src/setup/linker.cpp`).
+- [project8-ps5](https://github.com/bloohunnits/project8-ps5), GPL-3.0: the setup, the split and the build steps started from it.
+- [PS5_SwitchWaker](https://github.com/griches/PS5_SwitchWaker): `src/sdl-ps5`. Drivers Zlib, `platform.c/.h` MIT, `sdl.patch` GPL-3.0.
+- [stb_truetype](https://github.com/nothings/stb), as changed by [Dear ImGui](https://github.com/ocornut/imgui), MIT or public domain: in `src/port/third_party/stb`.
+- AMD FidelityFX FSR 1, MIT: the sharpening in mw3-recomp. Notice in `licenses/third-party/FSR1.txt`.
+- Font, SIL Open Font License 1.1: [Barlow](https://github.com/jpt/barlow) (from mw3-recomp; `src/setup/font.raw` holds its small letters as pictures). The wide letters are our own, drawn by `tools/letters.py`.
+- The icon and the other pictures are our own, drawn by `tools/art.py`. The PlayStation button pictures are drawn by `src/port/runtime/button_pictures.cpp`.
+
+Carried inside the ready-made app: [ps5-clang](https://github.com/MochiKernel/ps5-clang), GPL-3.0, with LLVM, Clang and LLD 18 (Apache-2.0 with LLVM exception).
+
+The license texts of the libraries in the app are in `licenses`, and in the folder `legal` of the download. The source of the GPL and LGPL parts is this project plus the pages above, at the
+exact versions in `tools/versions.sh`; `build.sh` puts them together.
+
+The PS5 changes were written with the help of an AI assistant (Claude).
+
+## Legal
+
+This project and its download have no files from the disc and no code made from the game. Your PS5 makes those from your disc, only for you. Do not share `game_code.so`, `disc`, or anything
+else made from your disc.
+
+The code here is under the [GPL, version 3](LICENSE), like the project it changes. Files that name another license keep it.
+
+Call of Duty and Modern Warfare are trademarks of Activision. PlayStation is a trademark of Sony. Xbox is a trademark of Microsoft. This project is not affiliated with or endorsed by any of them.

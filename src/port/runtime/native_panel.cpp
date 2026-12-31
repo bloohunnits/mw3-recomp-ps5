@@ -1,0 +1,247 @@
+// The runtime's page as a menu of the title's (native_panel.h).
+#include <ppc_recomp_shared.h>
+#include "title.h"
+#include "native_panel.h"
+#include "env.h"
+#include "log.h"
+#include "kernel/kernel.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+#if defined(MW3_TITLE) && !defined(MW3_TITLE_MP)
+
+namespace
+{
+    // The structures as mw3_custom_camos.cpp has them for the multiplayer's twin of this code; read again in this title's own menus.
+    constexpr uint32_t kMenuSize = 0xBC, kDataSize = 0x200, kItemSize = 0x1D4, kMostMenus = 170;
+    constexpr uint32_t kCount = 0xB4, kItems = 0xB8;
+    constexpr uint32_t kRect = 0x04, kGiven = 0x18, kStyle = 0x30, kShown = 0x48, kFore = 0x5C, kBack = 0x6C, kFont = 0x10C, kAlign = 0x110, kSize = 0x11C,
+                       kText = 0x12C, kParent = 0x134, kHandlers = 0x138, kFloats = 0x190, kVisible = 0x198, kTextStatement = 0x1A0;
+    constexpr uint32_t kMenusOpen = 0x822DF500, kMenusClose = 0x822DD348;   // (context, menu)
+    constexpr char kName[] = "popup_friend_code";
+    constexpr uint32_t kFillItems = 60, kWordItems = 80, kLetters = 128;
+
+    std::mutex g_lock;
+    native_panel::Page g_page;
+    bool g_want = false, g_changed = false;
+    std::atomic<bool> g_ready{ false }, g_lost{ false }, g_menus{ false };
+    uint32_t g_menu = 0, g_items = 0, g_fills = 0, g_words = 0, g_text = 0, g_addFriend = 0, g_nobody = 0, g_manage = 0, g_always = 0;
+
+    uint32_t Load(uint8_t* base, uint32_t at) { return PPC_LOAD_U32(at); }
+    void Store(uint8_t* base, uint32_t at, uint32_t value) { PPC_STORE_U32(at, value); }
+    void Real(uint8_t* base, uint32_t at, float value) { uint32_t v; std::memcpy(&v, &value, 4); PPC_STORE_U32(at, v); }
+
+    uint32_t Find(uint8_t* base, const char* name)
+    {
+        const uint32_t count = Load(base, T_DATA_UiContext + T_UI_MENU_COUNT);
+        for (uint32_t i = 0; i < count && i < kMostMenus; i++)
+        {
+            const uint32_t menu = Load(base, T_DATA_UiContext + T_UI_MENUS + i * 4), at = menu ? Load(base, menu + T_MENU_NAME) : 0;
+            if (at && !strcasecmp(reinterpret_cast<const char*>(base + at), name)) return menu;
+        }
+        return 0;
+    }
+    uint32_t Item(uint8_t* base, uint32_t menu, uint32_t index) { return Load(base, Load(base, menu + kItems) + index * 4); }
+
+    void Place(uint8_t* base, uint32_t item, float x, float y, float width, float height)
+    {
+        // Where it is on the screen, and where in its menu, whose corner is at -266.667, 20: the title works out the first from the second as the menu opens.
+        const float r[4] = { x, y, width, height }, given[4] = { x + 266.667f, y - 20, width, height };
+        for (uint32_t i = 0; i < 4; i++) { Real(base, item + kRect + i * 4, r[i]); Real(base, item + kGiven + i * 4, given[i]); }
+    }
+    void Colour(uint8_t* base, uint32_t at, uint32_t rgba) { for (int i = 0; i < 4; i++) Real(base, at + uint32_t(i) * 4, float(rgba >> (24 - 8 * i) & 255) / 255.0f); }
+    void Shown(uint8_t* base, uint32_t item, bool shown)
+    {
+        for (uint32_t i = 0; i < 4; i++) { const uint32_t f = Load(base, item + kShown + i * 4); Store(base, item + kShown + i * 4, shown ? f | 4 : f & ~4u); }
+    }
+
+    // The menu: the Friends pages' own frame, then plain fills, then words. Nothing in it can be focused and no key does anything: the page takes the pad.
+    bool Make(uint8_t* base, uint32_t frame, uint32_t friends)
+    {
+        const uint32_t own = Load(base, frame + kCount);
+        if (own != 10 || Load(base, friends + kCount) < 160) { LOGW("friends: the title's menus are not as expected; the page is drawn over them"); return false; }
+        const uint32_t count = own + kFillItems + kWordItems, bytes = kMenuSize + kDataSize + 32 + count * (4 + kItemSize) + kWordItems * kLetters + 256;
+        const uint32_t at = g_menu ? g_menu : kernel::AllocateGuest(bytes);   // the same place again when the title has loaded its menus anew
+        if (!at) return false;
+        std::memset(base + at, 0, bytes);
+        const uint32_t data = at + kMenuSize, name = data + kDataSize, list = name + 32, items = list + count * 4;
+        std::memcpy(base + at, base + frame, kMenuSize);
+        std::memcpy(base + data, base + Load(base, frame), kDataSize);
+        for (uint32_t i = 0x18; i < 0x38; i += 4) Store(base, data + i, 0);   // what it does as it opens and closes, and its keys
+        std::memcpy(base + name, kName, sizeof kName);
+        Store(base, at, data); Store(base, at + T_MENU_NAME, name); Store(base, at + kCount, count); Store(base, at + kItems, list);
+        g_always = Load(base, Item(base, frame, 1) + kVisible);
+        for (uint32_t i = 0; i < count; i++)
+        {
+            const uint32_t item = items + i * kItemSize;
+            const uint32_t from = i < own ? Item(base, frame, i) : i < own + kFillItems ? Item(base, frame, 2) : Item(base, friends, 155);
+            Store(base, list + i * 4, item);
+            std::memcpy(base + item, base + from, kItemSize);
+            Store(base, item + kParent, at);
+            for (uint32_t h = 0; h < 9; h++) Store(base, item + kHandlers + h * 4, 0);
+            Store(base, item + kVisible, 0);
+            if (i < own) { if (!i) Store(base, item + kFloats, 0); Shown(base, item, i < 3 || i > 6); continue; }   // 3 to 6: the stripes behind eight friends
+            Store(base, item + kFloats, 0);
+            Store(base, item + kTextStatement, 0);
+            if (i >= own + kFillItems) Store(base, item + kText, items + count * kItemSize + (i - own - kFillItems) * kLetters);
+            Shown(base, item, false);
+        }
+        g_items = items; g_fills = items + own * kItemSize; g_words = g_fills + kFillItems * kItemSize; g_text = items + count * kItemSize;
+        uint32_t say = g_text + kWordItems * kLetters;
+        const auto text = [&](const char* s) { const uint32_t was = say; std::strcpy(reinterpret_cast<char*>(base + say), s); say += uint32_t(std::strlen(s) + 1); return was; };
+        g_addFriend = text("Add Friend");
+        g_nobody = text("No friends playing right now. Press Y to add one.");
+        g_manage = text("MANAGE FRIENDS");
+        g_menu = at;
+        return true;
+    }
+
+    // The title's own Friends page: its Y, "View Gamer Card" on a service that is gone, is Add Friend, and an empty list says so.
+    void Patch(uint8_t* base, uint32_t friends, uint32_t actions)
+    {
+        // What can be done with a friend: the card of a service that is gone gives its row to the page of friends, and its report goes.
+        if (actions && Load(base, actions + kCount) == 18)
+            if (const uint32_t words = Item(base, actions, 15); Load(base, words + kText) != g_manage)
+            {
+                Store(base, words + kText, g_manage); Store(base, words + kTextStatement, 0);
+                Store(base, Item(base, actions, 14) + kHandlers + 16, Load(base, Item(base, actions, 16) + kHandlers + 16));   // opens popup_friend_report, which Instead() takes
+                for (const uint32_t report : { Item(base, actions, 16), Item(base, actions, 17) })
+                    Store(base, report + kVisible, 0), Shown(base, report, false);
+            }
+        const uint32_t label = Item(base, friends, 157), glyph = Item(base, friends, 158), nobody = Item(base, friends, 154);
+        if (Load(base, label + kText) == g_addFriend) return;
+        Store(base, label + kText, g_addFriend); Store(base, label + kTextStatement, 0); Store(base, label + kVisible, g_always);
+        Store(base, glyph + kVisible, g_always);
+        Store(base, label + kFloats, 0); Store(base, glyph + kFloats, 0);
+        Store(base, label + kAlign, 10);
+        Place(base, label, 0, 366, 114, 24); Place(base, glyph, 118, 368, 20, 20);
+        Store(base, nobody + kText, g_nobody);
+    }
+
+    void Write(uint8_t* base, const native_panel::Page& page)
+    {
+        using namespace native_panel;
+        const float width = page.half * 2;
+        const auto own = [&](uint32_t i, float y, float height) { Place(base, g_items + i * kItemSize, -page.half, y, width, height); };
+        own(1, page.top, page.bottom - page.top);
+        own(2, page.top, 24);
+        own(7, page.top + 24, 21.333f);
+        own(8, page.bottom - 45.333f, -21.333f);
+        own(9, page.bottom - 24, 24);
+        for (uint32_t i = 0; i < kFillItems; i++)
+        {
+            const uint32_t item = g_fills + i * kItemSize;
+            Shown(base, item, i < page.fills.size());
+            if (i >= page.fills.size()) continue;
+            const Fill& f = page.fills[i];
+            Place(base, item, f.x, f.y, f.width, f.height);
+            Colour(base, item + kBack, f.colour);
+        }
+        for (uint32_t i = 0; i < kWordItems; i++)
+        {
+            const uint32_t item = g_words + i * kItemSize;
+            const bool shown = i < page.words.size() && !page.words[i].text.empty();
+            Shown(base, item, shown);
+            if (!shown) continue;
+            const Words& w = page.words[i];
+            char* to = reinterpret_cast<char*>(base + g_text + i * kLetters);
+            const size_t n = std::min<size_t>(w.text.size(), kLetters - 1);
+            std::memcpy(to, w.text.data(), n); to[n] = 0;
+            Place(base, item, w.x, w.y, w.width, 20);
+            Colour(base, item + kFore, w.colour);
+            Real(base, item + kSize, w.size);
+            Store(base, item + kFont, w.font == Font::Title ? 9 : 3);
+            Store(base, item + kAlign, w.side == Side::Left ? 8 : w.side == Side::Middle ? 9 : 10);
+        }
+    }
+
+    void Call(PPCContext& ctx, uint8_t* base, uint32_t function, uint32_t menu)
+    {
+        const PPCContext saved = ctx;
+        ctx.r1.u64 = (ctx.r1.u32 - 0x200) & ~0xFull;
+        ctx.r3.u64 = T_DATA_UiContext;
+        ctx.r4.u64 = menu;
+        PPC_CALL_INDIRECT_FUNC(function);
+        ctx = saved;
+    }
+
+    bool IsOpen(uint8_t* base, uint32_t menu)
+    {
+        const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
+        for (uint32_t i = 0; i < open && i < 16; i++) if (menu && Load(base, T_DATA_UiContext + T_UI_MENU_STACK + i * 4) == menu) return true;
+        return false;
+    }
+    bool Open(uint8_t* base) { return IsOpen(base, g_menu); }
+}
+
+bool native_panel::InMenus() { return g_menus.load(std::memory_order_relaxed); }
+bool native_panel::Lost() { return g_lost.exchange(false); }
+bool native_panel::Ready() { return g_ready.load(std::memory_order_relaxed); }
+void native_panel::Show(Page page) { std::lock_guard g(g_lock); g_page = std::move(page); g_want = g_changed = true; }
+void native_panel::Hide() { std::lock_guard g(g_lock); g_want = false; }
+
+bool native_panel::Front(uint8_t* base)
+{
+    const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
+    return g_menu && open && open <= 16 && Load(base, T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4) == g_menu;
+}
+
+void native_panel::Frame(PPCContext& ctx, uint8_t* base)
+{
+    static const bool off = env::Text("MW2_NATIVE_PANEL") && !env::Flag("MW2_NATIVE_PANEL");
+    if (off) return;
+    // The menus are loaded once at the start and again after each game: looked for every frame, by one look at the count.
+    static uint32_t count = 0, frame = 0, friends = 0, actions = 0, made = 0;
+    static bool refused = false;
+    const uint32_t now = Load(base, T_DATA_UiContext + T_UI_MENU_COUNT);
+    if (now != count || (friends && Load(base, friends + kItems) != made))
+    {
+        count = now;
+        frame = Find(base, "popup_friends"); friends = Find(base, "page_friends"); actions = Find(base, "popup_friend_list_actions");
+        if (!frame || !friends) { frame = friends = 0; g_ready = false; }
+        else if (!refused && !Open(base) && (made = Load(base, friends + kItems)))
+        {
+            refused = !Make(base, frame, friends);
+            g_ready = !refused;
+            std::lock_guard g(g_lock);
+            g_changed = g_want;
+            if (g_ready) LOGI("friends: the page is one of the title's menus (%u there)", now);
+        }
+    }
+    if (!g_ready) return;
+    Patch(base, friends, actions);
+    {
+        const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
+        const uint32_t top = open && open <= 16 ? Load(base, T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4) : 0, name = top ? Load(base, top + T_MENU_NAME) : 0;
+        const char* is = name ? reinterpret_cast<const char*>(base + name) : "";
+        bool menus = top == g_menu;
+        for (const char* one : { "main_selection", "main_specops", "popup_modechoice", "popup_friends", "page_friends", "popup_friend_list_actions" }) menus |= !strcasecmp(is, one);
+        g_menus = menus;
+    }
+    std::lock_guard g(g_lock);
+    const bool open = Open(base);
+    if (g_want && g_changed) { Write(base, g_page); g_changed = false; }
+    static bool opened = false;
+    if (!g_want) opened = false;
+    if (g_want && !open && opened) { g_want = false; g_lost = true; }   // the title closed it: into a game that was joined
+    else if (g_want && !open)
+    {
+        opened = true;
+        if (actions && IsOpen(base, actions)) Call(ctx, base, kMenusClose, actions);   // it would stay on top
+        Call(ctx, base, kMenusOpen, g_menu);
+    }
+    else if (!g_want && open) Call(ctx, base, kMenusClose, g_menu);
+}
+
+#else
+bool native_panel::Ready() { return false; }
+bool native_panel::Lost() { return false; }
+bool native_panel::InMenus() { return false; }
+void native_panel::Show(Page) {}
+void native_panel::Hide() {}
+bool native_panel::Front(uint8_t*) { return false; }
+void native_panel::Frame(PPCContext&, uint8_t*) {}
+#endif

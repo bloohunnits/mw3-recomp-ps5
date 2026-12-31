@@ -1,50 +1,51 @@
-<img src="docs/icon.png" width="120" alt="MW3 Recomp">
+<p align="center"><img src="docs/icon.png" width="160" alt="MW3 Recomp"></p>
 
-# MW3 Recomp for PS5
+# Modern Warfare 3 Survival on PS5, in 4K at 60 FPS
 
-Play the Xbox 360 version of Call of Duty: Modern Warfare 3 (2011) on a jailbroken PS5, starting with Special Ops Survival. You bring your own disc.
+**MW3 Recomp** runs the Xbox 360 version of Call of Duty: Modern Warfare 3 (2011) on a jailbroken PS5 as a native game, starting with Special Ops Survival. Alone, or with a friend
+online.
 
-**This is a test version.** It runs on one PS5 (firmware 14.42) so far.
+**[Download](../../releases/latest)** | **[Install](docs/install.md)** | **[Guide](docs/guide.md)**
 
-## What it is
+You bring your own disc: Xbox 360, USA or Europe. No game files are included.
 
-- **A native PS5 version.** Your PS5 converts the game from your own disc once, in about 2 minutes. After that it just opens.
-- **Made for 60 FPS**, with a sharper picture than the Xbox 360 and switches for it in the settings.
-- **Survival with a friend**, directly between two consoles with friend codes. No server.
+**This is a test version.** So far it was tested on one PS5. [What was tested](docs/testing.md)
 
-## What it is not
+## Why play it here
 
-- **Not a download of the game.** There are no game files here. You need your own copy.
-- **Not for a normal PS5.** It has to be jailbroken.
+- **See it in 4K.** The Xbox 360 drew this game at about 600 lines. Here it is sharp, with finer shadows and clearer ground.
+- **Made for 60 FPS.** Built for the PS5, not run through an emulator.
+- **Survival with a friend.** Swap a friend code once, then invite each other from the game's own menus. No PSN, no account, no server to shut down.
+- **Your choice of picture.** Resolution, edge smoothing, sharpening, shadows and aiming blur each have their own setting. Pause and press Triangle.
+- **PlayStation buttons** in the menus and hints, or the Xbox ones if you prefer.
+- **Plays from your `.iso`.** Nothing to unpack.
 
-## How to get it
+![Survival on Dome, from a PS5](docs/dome.jpg)
 
-1. Download the zip from **[Releases](https://github.com/bloohunnits/mw3-recomp-ps5/releases/latest)** and unzip it.
-2. Copy the folder `PPSA99134` to `/data/homebrew/` on your PS5.
-3. Copy the `.iso` of your disc (Xbox 360, USA/Europe) to `/data/mw3/`. Leave it there, the game plays from it.
-4. Close every other game, open MW3 Recomp and wait about 2 minutes, once.
+## Play in four steps
 
-**Updating:** close the game and copy the new folder over the old one. Do not delete the old folder, your save is in it.
+1. **Download** the zip and unzip it.
+2. **Copy** the `PPSA99134` folder to `/data/homebrew/` on your PS5.
+3. **Add your disc** as an `.iso` in `/data/mw3/`. Leave it there, the game plays from it.
+4. **Open it.** Close every other game first. Your PS5 builds the game once, in a few minutes. After that it just opens.
 
-## Play with a friend
+Stuck? **[The full install guide](docs/install.md)** goes step by step.
 
-It is all in the game's own menus.
+## Questions
 
-1. In the Special Ops menu press Triangle (Friends), then Triangle again (Add Friend) to see your friend code. One of you types the other's code, once. If the page says your router is strict, both of you do.
-2. Press **Find Match**, both of you, and the match starts. Or make a Private Match, pick the name in Friends and choose Invite to Game. Your friend gets a box with Accept and Decline.
+**Do I need the disc?** Yes, an `.iso` of your own Xbox 360 copy, USA or Europe. Other versions do not work.
 
-Your code holds your internet address, so only give it to people you trust. Both of you should use the same version.
+**Does it work on a normal PS5?** No, the PS5 has to be jailbroken.
 
-## Not tested yet
+**Will an update delete my saves?** No. Copy the new folder over the old one and your saves stay.
 
-- Two consoles in two homes. Two copies on one computer played together fine.
-- What is new in 0.3, on a PS5: the online menus and the speed and delay work. They were built and checked on a Mac.
-- Finding your address without help from the router, on a PS5. It works on a Mac.
-- Long sessions, the campaign, Missions mode, and other firmware versions. Regular multiplayer is not part of this.
+**Does regular multiplayer work?** No. This is Special Ops Survival. The campaign and Missions mode are not tested yet.
 
-## More
+**How do I play with a friend?** [It takes one code](docs/guide.md#play-with-a-friend). Both of you should use the same version.
 
-- [How it is built](docs/build.md)
-- [Credits and licenses](NOTICE.md)
+## For the curious
 
-Built on [mw3-recomp](https://github.com/yassinsolim/mw3-recomp) by yassinsolim. Code under the [GPL, version 3](LICENSE). An unofficial fan project, not affiliated with Activision, Microsoft or Sony.
+[What was tested](docs/testing.md) | [How it works](docs/how-it-works.md) | [Build it yourself](docs/build.md) | [Credits and licenses](NOTICE.md)
+
+Built on [mw3-recomp](https://github.com/yassinsolim/mw3-recomp) by yassinsolim. Free and open source under the [GPL, version 3](LICENSE).
+A fan project, not affiliated with Activision, Sony or Microsoft.
