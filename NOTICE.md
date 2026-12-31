@@ -32,8 +32,6 @@ Carried inside the ready-made app: [ps5-clang](https://github.com/MochiKernel/ps
 The license texts of the libraries in the app are in `licenses`, and in the folder `legal` of the download. The source of the GPL and LGPL parts is this project plus the pages above, at the
 exact versions in `tools/versions.sh`; `build.sh` puts them together.
 
-The PS5 changes were written with the help of an AI assistant (Claude).
-
 ## Legal
 
 This project and its download have no files from the disc and no code made from the game. Your PS5 makes those from your disc, only for you. Do not share `game_code.so`, `disc`, or anything
