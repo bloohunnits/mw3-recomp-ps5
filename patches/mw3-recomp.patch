@@ -323,7 +323,7 @@ index 8257edd..b72ec72 100644
  {
      exit_fault::Hold({ "an indirect call", "to guest", guestAddress, t_name });
 diff --git a/runtime/first_run_safe_area.cpp b/runtime/first_run_safe_area.cpp
-index ee1a7ee..b38ed40 100644
+index ee1a7ee..88b4b7f 100644
 --- a/runtime/first_run_safe_area.cpp
 +++ b/runtime/first_run_safe_area.cpp
 @@ -42,8 +42,18 @@
@@ -345,7 +345,7 @@ index ee1a7ee..b38ed40 100644
  #include <cstdint>
  
  namespace
-@@ -129,10 +139,181 @@ namespace
+@@ -129,10 +139,184 @@ namespace
      }
  }
  
@@ -457,10 +457,13 @@ index ee1a7ee..b38ed40 100644
 +    LOGI("menus: catchers %08X, %u open:%s", uint32_t(PPC_LOAD_U32(T_DATA_KeyCatchers)), open, line.c_str());
 +}
 +
-+bool safe_area::Paused(uint8_t* base)
++graphics_page::From safe_area::SettingsFrom(uint8_t* base)
 +{
++    using graphics_page::From;
 +    const uint32_t open = PPC_LOAD_U32(T_DATA_UiContext + T_UI_OPEN_MENUS);
-+    return open && open <= 16 && SameName(MenuName(base, PPC_LOAD_U32(T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4)), "pausedmenu");
++    if (open && open <= 16 && SameName(MenuName(base, PPC_LOAD_U32(T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4)), "pausedmenu")) return From::Pause;
++    const auto offered = native_panel::Offered(base);
++    return offered == native_panel::Offer::Row ? From::Row : offered == native_panel::Offer::Prompt ? From::Prompt : From::Nowhere;
 +}
 +
 +// The title's own Friends page. MW2_TRACE_MENUS=1 says which menu comes to the front.
@@ -528,20 +531,22 @@ index ee1a7ee..b38ed40 100644
      {
          if (const uint32_t instead = FindMenu(base, context, T_SAFE_AREA_NEXT))
 diff --git a/runtime/first_run_safe_area.h b/runtime/first_run_safe_area.h
-index 3123ab0..6099870 100644
+index 3123ab0..0be448a 100644
 --- a/runtime/first_run_safe_area.h
 +++ b/runtime/first_run_safe_area.h
-@@ -1,10 +1,18 @@
+@@ -1,10 +1,20 @@
  #pragma once
  
 +#include <cstdint>
  #include <string>
  
++#include "graphics_page.h"
++
  // The first run's safe-area screens (first_run_safe_area.cpp).
  namespace safe_area
  {
 +    void TraceStack(unsigned char* base);   // MW2_TRACE_MENUS=1
-+    bool Paused(unsigned char* base);   // the title's pause menu is in front
++    graphics_page::From SettingsFrom(unsigned char* base);   // whether the settings can be opened here, and how
 +    // Whether the title's Friends page is in front.
 +    bool OnFriends(uint8_t* base);
 +    // X held in a menu accepts an invitation.
@@ -2784,7 +2789,7 @@ index 1b332bc..e5de44a 100644
              for (uint32_t at = 0; at < copy.size; at += 2 * kStripe)
                  std::memmove(to + at, from + at, kStripe);
 diff --git a/runtime/kernel/input.cpp b/runtime/kernel/input.cpp
-index 0d74bbe..387ae4b 100644
+index 0d74bbe..f0498ab 100644
 --- a/runtime/kernel/input.cpp
 +++ b/runtime/kernel/input.cpp
 @@ -1,3 +1,6 @@
@@ -2832,7 +2837,7 @@ index 0d74bbe..387ae4b 100644
          const bool guided = guide::Input(user, picking ? uint16_t(0) : held) || picking;
 -        const bool taken = signin::Input(user, guided ? uint16_t(0) : held) || guided;
 +#ifdef T_SAFE_AREA_MENU
-+        const bool set = user == 0 && !guided && (graphics_page::Input(held, safe_area::Paused(base)) | friend_code_page::Input(held, safe_area::OnFriends(base)));
++        const bool set = user == 0 && !guided && (graphics_page::Input(held, safe_area::SettingsFrom(base)) | friend_code_page::Input(held, safe_area::OnFriends(base)));
 +#else
 +        const bool set = false;
 +#endif

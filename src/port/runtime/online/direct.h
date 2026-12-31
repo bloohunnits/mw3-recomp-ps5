@@ -22,7 +22,7 @@ namespace online::direct
     };
     Reach Reachable();
 
-    // The code to give a friend, XXXXX-XXXXX-XXXXX-XXXXX; empty while there is no address to put in it.
+    // The code to give a friend, XXXX-XXXX-XXXX-XXXX, or four times five letters (direct.cpp); empty while there is no address to put in it.
     std::string MyCode();
     // A friend's code, as typed (any case, with or without hyphens). False: it is no code, or the player's own.
     enum class Added { Yes, NotACode, Own, Already };

@@ -21,7 +21,7 @@ namespace
     constexpr uint16_t kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008, kStart = 0x0010, kBack = 0x0020, kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000;
     constexpr char kKeys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     constexpr int kAcross = 9, kLetters = int(sizeof kKeys) - 1;
-    constexpr size_t kCode = 20, kName = 15;
+    constexpr size_t kCode = 20, kShortCode = 16, kName = 15;
 
     enum class View { List, Code, Name, Invite };
     enum { kAdd, kNameRow, kNew, kFirstFriend };
@@ -76,7 +76,7 @@ namespace
         }
         switch (direct::Add(g_typed))
         {
-        case direct::Added::NotACode: return Say(g_typed.size() < kCode ? "A code has 20 letters and digits" : "That is not a code. Check it letter by letter");
+        case direct::Added::NotACode: return Say(g_typed.size() < kShortCode ? "A code has 16 letters and digits" : "That is not a code. Check it letter by letter");
         case direct::Added::Own:      return Say("That is your own code. Type your friend's");
         case direct::Added::Already:  Say("Already added. Their address was updated"); break;
         case direct::Added::Yes:      Say("Added. They show up here when they are playing"); break;
@@ -288,9 +288,10 @@ static void ShowNative()
         const bool code = g_view == View::Code;
         say(code ? "ENTER FRIEND CODE" : "YOUR NAME", -266, 22, 532, kWhite, 0.5f, Side::Middle, Font::Title);
         if (!code) say(g_typed + "_", -266, 66, 532, kGold, 0.6f, Side::Middle);
-        for (size_t i = 0; code && i < kCode; i++)
+        const size_t slots = g_typed.size() > kShortCode ? kCode : kShortCode;   // the longer code, once more is typed
+        for (size_t i = 0; code && i < slots; i++)
         {
-            const float x = -254 + float(i) * 23.5f + float(i / 5) * 12;
+            const float x = (slots == kCode ? -254.0f : -206.0f) + float(i) * 23.5f + float(i / (slots / 4)) * 12;
             page.fills.push_back({ x, 62, 21.5f, 30, i == g_typed.size() ? 0xFFC04050 : kKey });
             if (i < g_typed.size()) say(std::string(1, g_typed[i]), x, 67, 21.5f, kGold, 0.5f, Side::Middle);
         }
@@ -394,9 +395,10 @@ bool friend_code_page::Picture(uint32_t windowHeight, screen::Image& image)
         const bool code = g_view == View::Code;
         sheet.Frame(code ? "Type your friend's code" : "Your name");
         std::string shown;
-        for (size_t i = 0; i < (code ? kCode : kName); i++)
+        const size_t slots = !code ? kName : g_typed.size() > kShortCode ? kCode : kShortCode;
+        for (size_t i = 0; i < slots; i++)
         {
-            if (code && i && i % 5 == 0) shown += '-';
+            if (code && i && i % (slots / 4) == 0) shown += '-';
             shown += i < g_typed.size() ? g_typed[i] : code ? '_' : ' ';
         }
         if (!code) shown = g_typed + "_";

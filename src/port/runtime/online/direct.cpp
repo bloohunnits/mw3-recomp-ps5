@@ -57,7 +57,7 @@ namespace
     constexpr size_t kHead = 12, kNameSize = 32, kHelloSize = kHead + 4 + 4 + 8 + 8 + kNameSize + 16, kDataProof = 12;
     constexpr size_t kLargest = 2048;
     constexpr auto kGone = 20s;          // a friend unheard for this long is away
-    constexpr uint64_t kIds = 0xFFFFFFFFFFFFull, kSecrets = (1ull << 44) - 1;
+    constexpr uint64_t kIds = 0xFFFFFFFFFFFFull, kSecrets = (1ull << 43) - 1, kOldSecrets = (1ull << 44) - 1;   // what a new one is, and what one may be
     constexpr char kLetters[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     constexpr size_t kMostFriends = 64, kMostWaiting = 4096;
 
@@ -93,7 +93,10 @@ namespace
         return a >> 24 == 10 || a >> 24 == 127 || a >> 24 == 0 || a >> 20 == 0xAC1 || a >> 16 == 0xC0A8 || a >> 16 == 0xA9FE || a >> 22 == (0x64400000u >> 22);
     }
 
-    // --- the code: address (32), port (16), secret (44), check (8), five bits a letter
+    // --- the code, five bits a letter. Short, for the port nearly everyone has: address (32), secret (43), and a letter that shows any one
+    // letter mistyped and any two neighbours swapped. Long, for another port or a secret from before there was a short one: address (32),
+    // port (16), secret (44), check (8).
+    constexpr uint16_t kUsualPort = 3075;
 
     uint8_t Check(uint32_t host, uint16_t port, uint64_t secret)
     {
@@ -101,23 +104,30 @@ namespace
         Put(all, host, 4); Put(all + 4, port, 2); Put(all + 6, secret, 8);
         return online::lobby::Prove(Key{}, { { all, sizeof all } })[0];
     }
+    // The letters as a polynomial over GF(32), at its generator; from 1, so that a code of nothing is none.
+    uint8_t Sum(const std::vector<uint8_t>& letters, size_t count)
+    {
+        uint8_t sum = 1;
+        for (size_t i = 0; i < count; i++) { sum = uint8_t(sum << 1 ^ (sum & 16 ? 0x25 : 0)); sum ^= letters[i]; }
+        return uint8_t(sum << 1 ^ (sum & 16 ? 0x25 : 0));
+    }
     std::string Write(uint32_t host, uint16_t port, uint64_t secret)
     {
-        uint8_t bits[100];
-        size_t n = 0;
-        const auto add = [&](uint64_t v, int count) { while (count--) bits[n++] = v >> count & 1; };
-        add(host, 32); add(port, 16); add(secret, 44); add(Check(host, port, secret), 8);
+        std::vector<uint8_t> letters;
+        uint32_t waiting = 0;
+        int bits = 0;
+        const auto add = [&](uint64_t v, int count) { while (count--) { waiting = waiting << 1 | (v >> count & 1); if (++bits % 5 == 0) letters.push_back(waiting & 31); } };
+        const bool brief = port == kUsualPort && !(secret & ~kSecrets);
+        add(host, 32);
+        if (brief) { add(secret, 43); letters.push_back(Sum(letters, 15)); }
+        else { add(port, 16); add(secret, 44); add(Check(host, port, secret), 8); }
         std::string code;
-        for (size_t i = 0; i < 100; i += 5)
-        {
-            if (i && i % 25 == 0) code += '-';
-            code += kLetters[bits[i] << 4 | bits[i + 1] << 3 | bits[i + 2] << 2 | bits[i + 3] << 1 | bits[i + 4]];
-        }
+        for (size_t i = 0; i < letters.size(); i++) { if (i && i % (letters.size() / 4) == 0) code += '-'; code += kLetters[letters[i]]; }
         return code;
     }
     bool Read(std::string_view typed, uint32_t& host, uint16_t& port, uint64_t& secret)
     {
-        std::vector<uint8_t> bits;
+        std::vector<uint8_t> letters;
         for (char c : typed)
         {
             if (c == ' ' || c == '-') continue;
@@ -125,12 +135,17 @@ namespace
             if (c == 'O') c = '0';
             if (c == 'I' || c == 'L') c = '1';
             const char* at = c ? std::strchr(kLetters, c) : nullptr;
-            if (!at || bits.size() >= 100) return false;
-            for (int i = 5; i--;) bits.push_back(uint8_t((at - kLetters) >> i & 1));
+            if (!at || letters.size() >= 20) return false;
+            letters.push_back(uint8_t(at - kLetters));
         }
-        if (bits.size() != 100) return false;
         size_t n = 0;
-        const auto take = [&](int count) { uint64_t v = 0; while (count--) v = v << 1 | bits[n++]; return v; };
+        const auto take = [&](int count) { uint64_t v = 0; for (; count--; n++) v = v << 1 | (letters[n / 5] >> (4 - n % 5) & 1); return v; };
+        if (letters.size() == 16)
+        {
+            host = uint32_t(take(32)); port = kUsualPort; secret = take(43);
+            return letters[15] == Sum(letters, 15) && host;
+        }
+        if (letters.size() != 20) return false;
         host = uint32_t(take(32)); port = uint16_t(take(16)); secret = take(44);
         return take(8) == Check(host, port, secret) && host && port;
     }
@@ -448,13 +463,13 @@ namespace
                 char addresses[96] = "", what[12] = "";
                 unsigned long long a = 0, b = 0;
                 int typed = 0, used = 0;
-                if (std::sscanf(line.c_str(), "secret %llx", &a) == 1) secret = a & kSecrets;
+                if (std::sscanf(line.c_str(), "secret %llx", &a) == 1) secret = a & kOldSecrets;
                 else if (std::sscanf(line.c_str(), "blocked %llx", &a) == 1) blocked_.push_back(a & kIds);
                 else if (std::sscanf(line.c_str(), "%7s %d %llx %llx %95s %n", what, &typed, &a, &b, addresses, &used) == 5 && !std::strcmp(what, "friend") && links_.size() < kMostFriends)
                 {
                     Link link;
                     link.typed = typed != 0;
-                    link.secret = a & kSecrets;
+                    link.secret = a & kOldSecrets;
                     link.id = b & kIds;
                     if (used) link.name = line.substr(size_t(used));
                     std::string list = addresses;

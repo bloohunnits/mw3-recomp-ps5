@@ -211,25 +211,32 @@ void graphics_page::Load()
     g_loaded = true;
 }
 
-bool graphics_page::Input(uint16_t buttons, bool paused)
+bool graphics_page::Input(uint16_t buttons, From from)
 {
+    const bool paused = from == From::Pause;
     std::lock_guard lock(g_lock);
     if (!g_loaded) return false;
     const uint16_t pressed = buttons & ~g_held;
+    // X held takes an invitation (first_run_safe_area.cpp): on the first screen a short press opens this.
+    static std::chrono::steady_clock::time_point xSince;
+    const auto now = std::chrono::steady_clock::now();
+    if (pressed & kX) xSince = now;
+    const bool tapped = (g_held & kX) && !(buttons & kX) && now - xSince < std::chrono::milliseconds(400);
     g_held = buttons;
     if (!g_open)
     {
         if (paused && !g_wasPaused) Tell();
         g_wasPaused = paused;
         if (g_swallow) { g_swallow = buttons != 0; return true; }
-        if (!paused || !(pressed & kY) || !screen::Claim(screen::Which::Graphics)) return false;
+        const bool asked = paused ? pressed & kY : from == From::Row ? pressed & kA : from == From::Prompt && tapped;
+        if (!asked || !screen::Claim(screen::Which::Graphics)) return false;
         g_open = true;
         g_focus = 0;
         g_version++;
         LOGI("graphics: the page opens");
         return true;
     }
-    if (!paused || (pressed & (kB | kY | kStart | kBack))) { Shut(buttons); return true; }
+    if (from == From::Nowhere || (pressed & (kB | kY | kStart | kBack))) { Shut(buttons); return true; }
     if (pressed & (kUp | kDown)) { g_focus = (g_focus + ((pressed & kDown) ? 1 : kLines - 1)) % kLines; g_version++; }
     if (pressed & kLeft) Turn(-1);
     if (pressed & (kRight | kA)) Turn(1);

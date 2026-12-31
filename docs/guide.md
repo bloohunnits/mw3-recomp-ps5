@@ -4,7 +4,13 @@
 
 ## Settings
 
-**Pause the game, then press Triangle.** Rows in amber take effect the next time you open the game. The game remembers your choices.
+Three ways in:
+
+- on the first screen, press **Square (PS5 Settings)**
+- in the Special Ops menu, choose **PS5 Settings**
+- in a match, pause and press **Triangle**
+
+Rows in amber take effect the next time you open the game. The game remembers your choices.
 
 | Setting | What it does |
 |---|---|
@@ -27,7 +33,7 @@
 
 Survival for two, directly between two consoles. No PSN and no server. It is all in the game's own menus.
 
-1. In the Special Ops menu press **Triangle (Friends)**, then **Triangle** again **(Add Friend)** to see your friend code.
+1. In the Special Ops menu press **Triangle (Friends)**, then **Triangle** again **(Add Friend)** to see your friend code. It has 16 letters and digits. Some players have a longer one with 20: a code from an older version, or a home where another console already uses the usual port. Both kinds work. If yours is an old long one, **Get a new code** gives you a short one, but friends who typed the old one must type the new one.
 2. One of you types the other's code, once. If the page says your router is strict, both of you do.
 3. Press **Find Match**, both of you, and the match starts. Or make a Private Match, pick the name in Friends and choose Invite to Game. Your friend gets a box
    with Accept and Decline.
