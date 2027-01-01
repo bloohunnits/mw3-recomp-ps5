@@ -21,6 +21,7 @@
 - A whole build with `build.sh`. The public sources and the finished PS5 toolchain came from copies on the same computer, so downloading and building those was not part of the test.
 
 - New in 0.7: the Black Ops 2 add-on, made from a France and Canada disc, with the settings page before and after.
+- New in 0.7.2: every friend code has 16 letters. Tried with two copies on a Mac: old long codes are replaced at the start, and a code typed for a game on another port connects. The Special Ops menu scrolls to Play with a friend from both sides. Not yet run on a PS5.
 - New in 0.7.1: the add-on finds the gun's parts wherever they are on a disc. Tried with the France and Canada disc and with 12 copies of its level files whose contents had been moved and renumbered, as in another edition: the same gun every time.
 
 **Not tested:** a real disc of another Black Ops 2 edition, updating from 0.6 to 0.7 on a PS5, playing with a friend on PS5 since 0.5, two consoles in two homes, PS5 Pro, other firmware versions, long sessions, the campaign and Missions mode. Regular multiplayer is not part of this.

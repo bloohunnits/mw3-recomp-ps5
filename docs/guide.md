@@ -77,7 +77,7 @@ If your friend already has a game open, Cross joins it. **Square** removes a fri
 | Not playing | They closed the game. They connect by themselves next time. |
 | Has an older / newer version | Both of you need the same version. |
 
-A code has 16 letters and digits, or 20 in some homes. Both kinds work.
+A code has 16 letters and digits. Before 0.7.2 some had 20: those still work, and updating gives you a short one.
 
 **What is sent where.** You and your friend connect to each other directly, so you can see each other's internet address. Only give your code to people you know. The game asks your router to open one port while it runs. To find each other through strict routers, the game also uses BitTorrent's public address book (its DHT): it writes your internet address there under a number made from your code. Nobody can tell from it what it is for without having the code. No files are shared and nothing is downloaded. **Friend finder** in PS5 Settings turns this off, and **Play with friends** turns off everything online.
 

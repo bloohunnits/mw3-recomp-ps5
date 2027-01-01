@@ -105,13 +105,16 @@ namespace
         }
         switch (direct::Add(g_typed))
         {
-        case direct::Added::NotACode: return Say(g_typed.size() < kShortCode ? "A code has 16 letters and digits" : "That is not a code. Check it letter by letter");
+        case direct::Added::NotACode: return Say(g_typed.size() < kShortCode ? "A code has 16 or 20 letters and digits" : "That is not a code. Check it letter by letter");
         case direct::Added::Own:      return Say("That is your own code. Type your friend's");
         case direct::Added::Already:  Say("Already added. Their address was updated"); break;
         case direct::Added::Yes:      Say("Added. They show up here when they are playing"); break;
         }
         g_view = View::List;
     }
+
+    // Most codes have 16 letters, some 20. When 16 are in and they are no code, it is the longer kind or there is a slip: room for the rest, and say so.
+    bool Longer() { return g_typed.size() > kShortCode || (g_typed.size() == kShortCode && !direct::IsCode(g_typed)); }
 
     void Typing(uint16_t pressed)
     {
@@ -129,6 +132,8 @@ namespace
             const bool first = g_typed.empty() || g_typed.back() == ' ';
             g_typed += g_view == View::Name && !first ? char(std::tolower(c)) : c;
             g_said.clear();
+            if (g_view == View::Code && g_typed.size() == kShortCode) Say(Longer() ? "Is the code longer? Keep typing. If not, check each letter" : "That is a whole code. Press Done");
+            if (g_view == View::Code && g_typed.size() == kCode) Say(direct::IsCode(g_typed) ? "That is a whole code. Press Done" : "One letter is wrong. Check them one by one");
         }
         if ((pressed & kX) && !g_typed.empty()) { g_typed.pop_back(); g_said.clear(); }
         g_version++;
@@ -387,7 +392,7 @@ static void ShowNative()
         const bool code = g_view == View::Code;
         say(code ? "ENTER FRIEND CODE" : "YOUR NAME", -266, 22, 532, kWhite, 0.5f, Side::Middle, Font::Title);
         if (!code) say(g_typed + "_", -266, 66, 532, kGold, 0.6f, Side::Middle);
-        const size_t slots = g_typed.size() > kShortCode ? kCode : kShortCode;   // the longer code, once more is typed
+        const size_t slots = Longer() ? kCode : kShortCode;
         for (size_t i = 0; code && i < slots; i++)
         {
             const float x = (slots == kCode ? -254.0f : -206.0f) + float(i) * 23.5f + float(i / (slots / 4)) * 12;
@@ -495,7 +500,7 @@ bool friend_code_page::Picture(uint32_t windowHeight, screen::Image& image)
         const bool code = g_view == View::Code;
         sheet.Frame(code ? "Type your friend's code" : "Your name");
         std::string shown;
-        const size_t slots = !code ? kName : g_typed.size() > kShortCode ? kCode : kShortCode;
+        const size_t slots = !code ? kName : Longer() ? kCode : kShortCode;
         for (size_t i = 0; i < slots; i++)
         {
             if (code && i && i % (slots / 4) == 0) shown += '-';

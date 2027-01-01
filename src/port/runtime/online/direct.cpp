@@ -100,7 +100,7 @@ namespace
     // --- the code, five bits a letter. Short, for the port nearly everyone has: address (32), secret (43), and a letter that shows any one
     // letter mistyped and any two neighbours swapped. Long, for another port or a secret from before there was a short one: address (32),
     // port (16), secret (44), check (8).
-    constexpr uint16_t kUsualPort = 3075;
+    constexpr uint16_t kUsualPort = 3075, kPorts[] = { 3275, 3175, 3076, 3075 };   // those the router is asked for (UPnP), and a second copy's
 
     uint8_t Check(uint32_t host, uint16_t port, uint64_t secret)
     {
@@ -121,7 +121,7 @@ namespace
         uint32_t waiting = 0;
         int bits = 0;
         const auto add = [&](uint64_t v, int count) { while (count--) { waiting = waiting << 1 | (v >> count & 1); if (++bits % 5 == 0) letters.push_back(waiting & 31); } };
-        const bool brief = port == kUsualPort && !(secret & ~kSecrets);
+        const bool brief = !(secret & ~kSecrets);   // another port is not said: kPorts are knocked at, and the finder knows any other
         add(host, 32);
         if (brief) { add(secret, 43); letters.push_back(Sum(letters, 15)); }
         else { add(port, 16); add(secret, 44); add(Check(host, port, secret), 8); }
@@ -196,7 +196,7 @@ namespace
         {
             at.erase(std::remove_if(at.begin(), at.end(), [&](const sockaddr_in& b) { return SameAddress(a, b); }), at.end());
             at.insert(at.begin(), a);
-            if (at.size() > 3) at.resize(3);
+            if (at.size() > 4) at.resize(4);
         }
     };
 
@@ -418,12 +418,13 @@ namespace
             uint16_t port = 0;
             if (!Read(typed, host, port, link.secret)) return direct::Added::NotACode;
             link.typed = true;
-            link.At(Address(host, port));
+            if (port == kUsualPort) for (uint16_t one : kPorts) link.At(Address(host, one));
+            else link.At(Address(host, port));
             link.Keyed();   // a few milliseconds, outside the lock
             std::lock_guard g(lock_);
             if (link.secret == secret_) return direct::Added::Own;
             for (Link& have : links_)
-                if (have.secret == link.secret) { have.At(link.at[0]); have.since = eager_ = Clock::now(); Save(); return direct::Added::Already; }
+                if (have.secret == link.secret) { for (size_t i = link.at.size(); i--;) have.At(link.at[i]); have.since = eager_ = Clock::now(); Save(); return direct::Added::Already; }
             if (links_.size() >= kMostFriends) links_.erase(links_.begin());
             links_.push_back(std::move(link));
             Save();
@@ -532,6 +533,14 @@ namespace
                     }
                     links_.push_back(std::move(link));
                 }
+            }
+            // A secret from before the short code gives the long one: everyone gets a new one, and who came by the old one types it once.
+            if (secret & ~kSecrets)
+            {
+                links_.erase(std::remove_if(links_.begin(), links_.end(), [](const Link& l) { return !l.typed; }), links_.end());
+                blocked_.clear();
+                secret = 0;
+                LOGI("online: the friend code is a new, shorter one");
             }
             Mine(secret ? secret : Random() & kSecrets);
             for (Link& link : links_)
@@ -1025,6 +1034,7 @@ namespace
 }
 
 direct::Reach direct::Reachable() { return With(Reach::Off, [](Direct& d) { return d.Reachable(); }); }
+bool direct::IsCode(const std::string& typed) { uint32_t host = 0; uint16_t port = 0; uint64_t secret = 0; return Read(typed, host, port, secret); }
 std::string direct::MyCode() { return With(std::string(), [](Direct& d) { return d.MyCode(); }); }
 direct::Added direct::Add(std::string_view typed) { return With(Added::NotACode, [&](Direct& d) { return d.Add(typed); }); }
 std::vector<direct::Known> direct::Friends() { return With(std::vector<Known>(), [](Direct& d) { return d.Friends(); }); }

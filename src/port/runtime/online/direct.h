@@ -24,6 +24,7 @@ namespace online::direct
 
     // The code to give a friend, XXXX-XXXX-XXXX-XXXX, or four times five letters (direct.cpp); empty while there is no address to put in it.
     std::string MyCode();
+    bool IsCode(const std::string& typed);      // whole, and no letter wrong: before it is added
     // A friend's code, as typed (any case, with or without hyphens). False: it is no code, or the player's own.
     enum class Added { Yes, NotACode, Own, Already };
     Added Add(std::string_view typed);

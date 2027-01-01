@@ -19,7 +19,7 @@ namespace
     constexpr uint32_t kMenuSize = 0xBC, kDataSize = 0x200, kItemSize = 0x1D4, kMostMenus = 170;
     constexpr uint32_t kCount = 0xB4, kItems = 0xB8;
     constexpr uint32_t kRect = 0x04, kGiven = 0x18, kStyle = 0x30, kShown = 0x48, kFore = 0x5C, kBack = 0x6C, kFont = 0x10C, kAlign = 0x110, kSize = 0x11C,
-                       kText = 0x12C, kParent = 0x134, kHandlers = 0x138, kFloats = 0x190, kVisible = 0x198, kTextStatement = 0x1A0;
+                       kText = 0x12C, kParent = 0x134, kHandlers = 0x138, kFloats = 0x190, kVisible = 0x198, kTextStatement = 0x1A0, kKeys = 0x164;
     constexpr uint32_t kMenusOpen = 0x822DF500, kMenusClose = 0x822DD348;   // (context, menu)
     constexpr char kName[] = "popup_friend_code";
     constexpr uint32_t kFillItems = 60, kWordItems = 80, kLetters = 128;
@@ -260,6 +260,41 @@ namespace
         for (uint32_t i = 0; i < Load(base, focus); i++)
             if (const uint32_t event = Load(base, Load(base, focus + 4) + i * 4); base[event + 4] == 1) Constant(base, Load(base, Load(base, event) + 4), 9, 10);
         Grow(base, ops, 46, settings.first, settings.second);
+        // Whatever else goes to the first row does so by name, as Down on the last one: to the new first row now. An event is { words, kind }.
+        const auto first = [&](uint32_t set) {
+            if (!set) return set;
+            const uint32_t count = Load(base, set), own = Copy(base, set, 8), list = Copy(base, Load(base, set + 4), count * 4);
+            bool changed = false;
+            Store(base, own + 4, list);
+            for (uint32_t i = 0; i < count; i++)
+            {
+                const uint32_t event = Load(base, list + i * 4);
+                std::string words = base[event + 4] == 0 ? WordsAt(base, Load(base, event)) : "";
+                const size_t at = words.find("\"SPECOPS_BUTTON_LIST_0\"");
+                if (at == std::string::npos || words.find("setfocus") == std::string::npos) continue;
+                words[at + 21] = '9';
+                const uint32_t mine = Copy(base, event, 8);
+                Store(base, mine, Text(base, words.c_str())); Store(base, list + i * 4, mine);
+                changed = true;
+            }
+            return changed ? own : set;
+        };
+        uint32_t turned = 0;
+        for (uint32_t i = 0; i < Load(base, ops + kCount); i++)
+        {
+            if (i == 18 || g_rowEnd > memory + kRowBytes - 0x2000) continue;
+            const uint32_t item = Item(base, ops, i), focus = Load(base, item + kFocus), to = first(focus);
+            if (to != focus) { Store(base, item + kFocus, to); turned++; }
+            for (uint32_t from = item + kKeys, turns = 0; Load(base, from) && turns < 8; from = Load(base, from) + 8, turns++)
+            {
+                const uint32_t key = Load(base, from), set = Load(base, key + 4), now = first(set);
+                if (now == set) continue;
+                const uint32_t own = Copy(base, key, 12);
+                Store(base, own + 4, now); Store(base, from, own); turned++;
+            }
+        }
+        LOGI("menus: %u ways to the first row", turned);
+        Store(base, Item(base, ops, 18) + kKeys, 0);   // its Up went round to the last row: that is for the new first row, which has it too
         g_rowList = Grow(base, ops, 18, play.first, play.second);
 
         const uint32_t glyph = Twin(base, Item(base, start, 37)), say = Twin(base, Item(base, start, 38));
