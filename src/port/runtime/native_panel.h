@@ -28,6 +28,14 @@ namespace native_panel
     // Closes the title's Friends pages with the panel, for a lobby to open.
     void Leave();
     bool InMenus();                     // the title is at its Special Ops menus, in no game and no question of its own
+    // The settings, as the title's Options page is: a list down the left with the title's bar on one row, and what each is set to beside it.
+    struct ListRow { std::string name, value; uint32_t colour = 0xFFFFFFFF; bool group = false; };   // group: a line above it
+    struct List { std::string title; std::vector<ListRow> rows; int chosen = 0; std::string about; uint32_t aboutColour = 0xFFFFFFFF; };
+    bool ListReady(unsigned char* base);   // the menu in front has the parts for it, or a page of it is open
+    void ShowList(List list);
+    void HideList();
+    bool ListLost();                       // once: the title closed it by itself
+
     // On the title's own thread, once a frame.
     void Frame(PPCContext& ctx, unsigned char* base);
 }

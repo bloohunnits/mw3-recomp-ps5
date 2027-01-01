@@ -9,7 +9,9 @@ online.
 
 You bring your own disc: Xbox 360, USA or Europe. No game files are included.
 
-**This is a test version.** So far it was tested on one PS5. [What was tested](docs/testing.md)
+**New in 0.7: the [Black Ops 2 add-on](#black-ops-2-add-on).** Own that game too? Add your disc and get its Ray Gun in Survival.
+
+So far this was tested on one PS5. [What was tested](docs/testing.md)
 
 ## Why play it here
 
@@ -17,6 +19,7 @@ You bring your own disc: Xbox 360, USA or Europe. No game files are included.
 - **Made for 60 FPS.** Built for the PS5, not run through an emulator.
 - **Survival with a friend.** Choose **Play with a friend**, swap a code once, then one press opens a game and invites them. No PSN, no account, no server to shut down.
 - **Your choice of picture.** Resolution, edge smoothing, sharpening, shadows and aiming blur each have their own setting. Open **PS5 Settings** in the menus, or pause and press Triangle.
+- **The Ray Gun in Survival**, if you also own Black Ops 2. [How it works](#black-ops-2-add-on)
 - **PlayStation buttons** in the menus and hints, or the Xbox ones if you prefer.
 - **Plays from your `.iso`.** Nothing to unpack.
 
@@ -31,13 +34,25 @@ You bring your own disc: Xbox 360, USA or Europe. No game files are included.
 
 Stuck? **[The full install guide](docs/install.md)** goes step by step.
 
+## Black Ops 2 add-on
+
+Optional. If you also own **Black Ops 2 for Xbox 360**, you can add it at any time, now or months later. It brings the **Ray Gun** to Survival: the real model, reload, sounds and green shots, made from your own disc.
+
+1. Put your Black Ops 2 `.iso` in `/data/mw3/` (or on a USB drive), next to the Modern Warfare 3 one.
+2. Open MW3 Recomp. A message says the add-on was added. This happens once, and after that the Black Ops 2 `.iso` can go.
+3. Open **PS5 Settings**, turn on **Ray Gun**, and open the game again. It is in the Survival shop, under Handguns.
+
+Nothing from Black Ops 2 is in the download, and without your own disc there is no Ray Gun. Everything else works the same without it. [More about the add-on](docs/guide.md#black-ops-2-add-on)
+
 ## Questions
 
 **Do I need the disc?** Yes, an `.iso` of your own Xbox 360 copy, USA or Europe. Other versions do not work.
 
+**Do I need Black Ops 2?** No. It is only for the [Ray Gun add-on](#black-ops-2-add-on).
+
 **Does it work on a normal PS5?** No, the PS5 has to be jailbroken.
 
-**Will an update delete my saves?** No. Copy the new folder over the old one and your saves stay.
+**Will an update delete my saves?** No. Copy the new folder over the old one and your saves stay. From 0.7 the app also keeps a backup outside its folder, so they come back even after deleting the app.
 
 **Does regular multiplayer work?** No. This is Special Ops Survival. The campaign and Missions mode are not tested yet.
 

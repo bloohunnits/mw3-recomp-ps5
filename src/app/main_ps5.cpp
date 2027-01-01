@@ -10,8 +10,12 @@
 #include <sys/ucontext.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include <string>
+#include <vector>
+#include "runtime/bo2_addon.h"
 #include "runtime/delay_meter.h"
 #include "runtime/tv_clock.h"
+#include "save_keeper.h"
 extern "C" {
 int sceSystemServiceLoadExec(const char*, const char* const*);
 int sceKernelUsleep(unsigned);
@@ -62,9 +66,28 @@ static void* Speed(void*) {
     memcpy(was, now, sizeof was); worst = 0;
   }
 }
+static void Tell(const char* text) { static struct { int head[11]; char icon; char message[3075]; } q; snprintf(q.message, 1024, "%s", text); sceKernelSendNotificationRequest(0, &q, sizeof q, 0); }
+// The saves' second copy, in /data/mw3/save-backup-<this app's id>: a few seconds after each save, while "Back up saves" is on.
+static save_keeper::Keeper g_keeper;
+static void* KeepOn(void*) {
+  for (bool told = false;; sceKernelUsleep(3000000)) {
+    const bool was = g_keeper.failed; const int n = g_keeper.Pass(); char l[64];
+    if (n > 0) { snprintf(l, sizeof l, "saves: backed up, %d files", n); Say(l); }
+    if (g_keeper.failed && !was) Say("saves: the backup could not be written");
+    if (g_keeper.failed && !told) { told = true; Tell("MW3 Recomp could not back up your saves."); }
+  }
+}
+static void KeepSaves() {
+  char p[4096] = ""; if (FILE* f = fopen("/app0/sce_sys/param.json", "r")) { p[fread(p, 1, sizeof p - 1, f)] = 0; fclose(f); }
+  const char* id = strstr(p, "PPSA"); if (!id || strlen(id) < 9) return;
+  const std::string kept = "/data/mw3/save-backup-" + std::string(id, 9); mkdir("/data/mw3", 0777); mkdir(kept.c_str(), 0777);
+  g_keeper.user = "/app0/user"; g_keeper.settings = "/app0/graphics.txt"; g_keeper.kept = kept;
+  const int back = save_keeper::Restore(g_keeper.user, g_keeper.settings, kept); char l[64]; snprintf(l, sizeof l, "saves: %d files put back from the backup", back); Say(l);
+  if (back > 0) Tell("Your MW3 Recomp saves were brought back from the backup.");
+  g_keeper.Begin(); pthread_t t; pthread_create(&t, nullptr, KeepOn, nullptr);
+}
 #if MW3_SPLIT_APP
 // The app without the game's code: setup.bin makes game_code.so from the player's disc, once per version of the kit.
-static void Tell(const char* text) { static struct { int head[11]; char icon; char message[3075]; } q; snprintf(q.message, 1024, "%s", text); sceKernelSendNotificationRequest(0, &q, sizeof q, 0); }
 static bool FirstLine(const char* path, char* to, size_t n) { FILE* f = fopen(path, "r"); if (!f) return false; const bool ok = fgets(to, int(n), f) != nullptr; fclose(f); if (ok) to[strcspn(to, "\r\n")] = 0; return ok; }
 static void SetupFirst() {
   char want[64] = "", have[64] = "", image[1024] = ""; FirstLine("/app0/kit/version.txt", want, sizeof want); FirstLine("/app0/game_code.key", have, sizeof have);
@@ -74,6 +97,28 @@ static void SetupFirst() {
   char l[128]; snprintf(l, sizeof l, "The setup could not be started (0x%08x). Install the app again.", unsigned(no)); Tell(l); sceKernelUsleep(3000000); End(l);
 }
 #endif
+// The Black Ops 2 add-on (runtime/bo2_addon.h): a player's own disc of that game, added whenever they like, is made into /app0/raygun.pack
+// here, before the game starts. A disc that did not do is not tried again until it, or this program, changes; the settings page says why.
+static void AddBlackOps2() {
+  const char* pack = getenv("MW2_RAY_GUN_PACK"); if (!pack || !access(pack, F_OK)) return;
+  std::vector<std::string> places{"/app0", "/app0/disc", "/data/mw3", "/data/homebrew", "/data"};      // where the setup looks for the other disc
+  for (int i = 0; i < 8; i++) { places.push_back("/mnt/usb" + std::to_string(i)); places.push_back(places.back() + "/mw3"); }
+  const std::string iso = bo2_addon::Find(places);
+  if (iso.empty()) {      // said once, so that people know of it
+    if (FILE* f = access("/app0/bo2_told.txt", F_OK) ? fopen("/app0/bo2_told.txt", "w") : nullptr) { fclose(f); Tell("Own Black Ops 2 too? You can add its Ray Gun to Survival. See \"Black Ops 2 add-on\" in PS5 Settings."); }
+    return;
+  }
+  struct stat s {}; stat(iso.c_str(), &s); const std::string tried = iso + " " + std::to_string((long long)s.st_size) + " " + std::to_string((long long)s.st_mtime) + " " __DATE__ " " __TIME__, note = "/app0/bo2_addon.txt";
+  std::string was, why; if (FILE* f = fopen(note.c_str(), "r")) { char l[1024]; if (fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; was = l; } if (fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; why = l; } fclose(f); }
+  if (was != tried) {
+    Say("adding Black Ops 2"); Say(iso.c_str()); Tell("Black Ops 2 disc found. Making the Ray Gun from it; the game starts in a moment.");
+    const char* image = getenv("MW2_DISC_IMAGE"); why = bo2_addon::Make(iso, image ? image : "/app0/game", pack);
+    if (why.empty()) { Say("Black Ops 2 added"); Tell("Black Ops 2 add-on added. Turn on the Ray Gun in PS5 Settings, then open the game again."); return; }
+    Say(why.c_str()); Tell(("Black Ops 2 could not be added. " + why).c_str());
+    if (FILE* f = fopen(note.c_str(), "w")) { fprintf(f, "%s\n%s\n", tried.c_str(), why.c_str()); fclose(f); }
+  }
+  setenv("MW3_BO2_SAYS", why.c_str(), 1);
+}
 static void* Game(void*) {
   
 #if MW3_SPLIT_APP
@@ -85,6 +130,7 @@ static void* Game(void*) {
 #if MW3_SPLIT_APP
   if (const int no = mw3_connect_game("/app0/game_code.so")) { char w[64]; snprintf(w, sizeof w, "the game's code could not be used, %d", no); End(w); }
 #endif
+  AddBlackOps2();      // on this thread: its stack is the large one
   char l[64]; snprintf(l, sizeof l, "the game returned %d", mw3_main(3, args)); End(l);
 }
 int main(int, char**) {
@@ -92,14 +138,17 @@ int main(int, char**) {
   if (!ps5_log_start()) Say("no output file");
   const bool test = !access("/app0/test.txt", F_OK); const char* user = test ? "/app0/user_test" : "/app0/user";
   mkdir(user, 0777);
+  if (!test) KeepSaves();
   ps5_relative_root(user); Say(user);
   setenv("HOME", user, 1); setenv("SDL_PS5_DISPLAY", "1920x1080", 1); setenv("MW2_FULLSCREEN", "1", 0); setenv("MW2_NETWORK", "none", 0);
   // What the driver compiled and which pipelines were drawn with, kept for the next start (docs/rendering.md); no player data.
   mkdir("/app0/shaders", 0777);
   setenv("MW2_PIPELINE_CACHE", "/app0/shaders/pipelines.bin", 0); setenv("MW2_SHADER_CACHE", "/app0/shaders/drawn.bin", 0); setenv("MW2_TEXTURES_AHEAD", "1", 0);
+  // Packs a player adds lie beside the program: nothing here names a game folder (install::GameFolder).
+  setenv("MW2_HD_PACK", "/app0/hd.pack", 0); setenv("MW2_RAY_GUN_PACK", "/app0/raygun.pack", 0);
 #if MW3_SPLIT_APP
   // A player's defaults; env.txt and the settings page change them.
-  for (const char* const* d = (const char* const[]){"MW2_NETWORK", "friends", "MW2_SCALE", "4", "MW2_SHADOW_SCALE", "4", "MW2_ANISOTROPY", "16", "MW2_SHARPEN", "30", "MW2_SMOOTH_SHADOWS", "1", "MW2_BUTTONS", "1", "MW2_CONSOLE", "1:set ui_autoContinue 1;8:openmenu main_specops", nullptr}; *d; d += 2) setenv(d[0], d[1], 1);
+  for (const char* const* d = (const char* const[]){"MW2_NETWORK", "friends", "MW2_SCALE", "4", "MW2_SHADOW_SCALE", "4", "MW2_ANISOTROPY", "16", "MW2_SHARPEN", "30", "MW2_SMOOTH_SHADOWS", "1", "MW2_BUTTONS", "1", "MW2_CONSOLE", "1:set ui_autoContinue 1", nullptr}; *d; d += 2) setenv(d[0], d[1], 1);
   SetupFirst();
 #endif
   if (FILE* f = fopen("/app0/env.txt", "r")) { char s[1024]; while (fgets(s, sizeof s, f)) { s[strcspn(s, "\r\n")] = 0; if (char* e = strchr(s, '=')) { *e = 0; setenv(s, e + 1, 1); Say(s); } } fclose(f); }

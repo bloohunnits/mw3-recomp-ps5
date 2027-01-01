@@ -3,9 +3,12 @@
 #include "install/install.h"
 #include "button_pictures.h"
 #include "env.h"
+#include "gpu/hd_pack.h"
 #include "live_options.h"
 #include "log.h"
+#include "native_panel.h"
 #include "perf_overlay.h"
+#include "ray_gun_pack.h"
 #include "toast.h"
 #ifdef MW2_HAVE_VULKAN
 #include "gpu/vulkan/sharpen.h"
@@ -27,6 +30,9 @@ namespace
     constexpr uint16_t kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008, kStart = 0x0010, kBack = 0x0020, kA = 0x1000, kB = 0x2000,
                        kX = 0x4000, kY = 0x8000;
 
+#if MW3_PS5
+#define MW3_KEEPS_SAVES 1
+#endif
     struct Choice { int value; const char* label; };
     struct Row
     {
@@ -77,13 +83,19 @@ namespace
           { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
         { "MW2_UNLOCK_ALL", "Everything unlocked", "All maps and shop items; off, your own rank opens them",
           { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
+        { "MW2_RAY_GUN", "Ray Gun", "In the Survival shop, under Handguns; both players need it",      // without the add-on, the row tells of it (Load)
+          { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 0 },
         { "MW2_BUTTONS", "Button pictures", "The buttons the game shows in its menus and hints",
           { { 0, "Xbox (original)" }, { 1, "PlayStation" } }, nullptr, 0, 0, 0, 0 },
         { "MW2_SHOW_FPS", "FPS display", "Frame rate and timings on the screen",
           { { 0, "Off" }, { 1, "On" } }, [](int v) { perf_overlay::Set(v != 0); }, 0, 0, 0, 0 },
+#if MW3_KEEPS_SAVES
+        { "MW2_SAVE_BACKUP", "Back up saves", "A copy outside the app, put back by itself after a reinstall",
+          { { 0, "Off" }, { 1, "On" } }, [](int) {}, 0, 0, 0, 1 },       // the app's start reads it from the file (ps5/save_keeper.h)
+#endif
         // Last: only a player who added a folder of textures sees it (Load).
         { "MW2_HD_TEXTURES", "Textures", "Sharper walls, ground, metal and clothes",
-          { { 0, "Original" }, { 1, "HD" } }, nullptr, 0, 0, 0, 0 },
+          { { 0, "Original" }, { 1, "HD" } }, [](int v) { gpu::hd::Show(v != 0); }, 0, 0, 0, 0 },
     };
     int kRows = int(std::size(g_rows)), kLines = kRows + 1;   // shown on the page, and Defaults
 
@@ -152,14 +164,40 @@ namespace
         Give(g_focus, row.choices[(Index(row) + by + count) % count].value);
     }
 
+    bool g_native = false;   // the page is one of the title's own menus (native_panel.h)
+
     void Shut(uint16_t buttons)
     {
+        if (g_native) native_panel::HideList();
         g_open = false;
         g_swallow = buttons != 0;
         g_version++;
         screen::Release(screen::Which::Graphics);
         if (g_changed) Save();
         g_changed = false;
+    }
+
+    // The page as the title's Options page is.
+    void ShowNative()
+    {
+        constexpr uint32_t kWhite = 0xFFFFFFFF, kGold = 0xFFC040FF;
+        const auto upper = [](std::string s) { for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c))); return s; };
+        native_panel::List page;
+        page.title = "PS5 SETTINGS";
+        page.chosen = g_focus;
+        bool later = false;
+        for (int i = 0; i < kRows; i++)
+        {
+            const Row& row = g_rows[i];
+            const bool waits = !row.now && row.value != row.started, group = !std::strcmp(row.name, "MW2_ONLINE") || !std::strcmp(row.name, "MW2_UNLOCK_ALL") || !std::strcmp(row.name, "MW2_BUTTONS");
+            later |= waits;
+            page.rows.push_back({ upper(row.label), upper(row.choices[size_t(Index(row))].label), waits ? kGold : kWhite, group });
+        }
+        page.rows.push_back({ "RESTORE DEFAULTS", "", kWhite, true });
+        const bool waits = g_focus < kRows && !g_rows[g_focus].now && g_rows[g_focus].value != g_rows[g_focus].started;
+        page.about = waits ? "Starts the next time you open the game." : g_focus < kRows ? std::string(g_rows[g_focus].about) + "." : later ? "Yellow settings start the next time you open the game." : "Every setting as it came.";
+        page.aboutColour = waits ? kGold : kWhite;
+        native_panel::ShowList(std::move(page));
     }
 
     void Tell()
@@ -184,7 +222,15 @@ void graphics_page::Load()
 {
     std::lock_guard lock(g_lock);
     std::error_code ec;
-    if (!env::Text("MW2_TEXTURE_REPLACE") && !std::filesystem::is_directory(install::GameFolder() / "replace", ec)) kLines = (kRows = int(std::size(g_rows)) - 1) + 1;
+    if (!gpu::hd::Have() && !env::Text("MW2_TEXTURE_REPLACE") && !std::filesystem::is_directory(install::GameFolder() / "replace", ec)) kLines = (kRows = int(std::size(g_rows)) - 1) + 1;
+    if (!ray_gun::pack::Have())
+    {
+        Row& row = Named("MW2_RAY_GUN");
+        const char* why = env::Text("MW3_BO2_SAYS");        // the app's start tried a disc, and it did not do
+        row.label = "Black Ops 2 add-on";
+        row.about = why ? why : "Own it? Put its .iso in /data/mw3 or on a USB drive and open the game again to get the Ray Gun";
+        row.choices = { { 0, "Not added" } };
+    }
     for (Row& row : g_rows)
         row.first = row.value = env::Text(row.name) ? int(env::Number(row.name)) : row.fallback;
     std::ifstream in(File());
@@ -213,7 +259,7 @@ void graphics_page::Load()
     g_loaded = true;
 }
 
-bool graphics_page::Input(uint16_t buttons, From from)
+bool graphics_page::Input(uint16_t buttons, From from, uint8_t* base)
 {
     const bool paused = from == From::Pause;
     std::lock_guard lock(g_lock);
@@ -227,23 +273,27 @@ bool graphics_page::Input(uint16_t buttons, From from)
     g_held = buttons;
     if (!g_open)
     {
-        if (paused && !g_wasPaused) Tell();
+        if (paused && !g_wasPaused && !native_panel::ListReady(base)) Tell();
         g_wasPaused = paused;
         if (g_swallow) { g_swallow = buttons != 0; return true; }
         const bool asked = paused ? pressed & kY : from == From::Row ? pressed & kA : from == From::Prompt && tapped;
         if (!asked || !screen::Claim(screen::Which::Graphics)) return false;
         g_open = true;
+        g_native = native_panel::ListReady(base);
+        if (g_native) native_panel::ListLost();
         g_focus = 0;
         g_version++;
-        LOGI("graphics: the page opens");
+        LOGI("graphics: the page opens%s", g_native ? " as a menu of the title's" : "");
+        if (g_native) ShowNative();
         return true;
     }
-    if (from == From::Nowhere || (pressed & (kB | kY | kStart | kBack))) { Shut(buttons); return true; }
+    if ((g_native ? native_panel::ListLost() : from == From::Nowhere) || (pressed & (kB | kY | kStart | kBack))) { Shut(buttons); return true; }
     if (pressed & (kUp | kDown)) { g_focus = (g_focus + ((pressed & kDown) ? 1 : kLines - 1)) % kLines; g_version++; }
     if (pressed & kLeft) Turn(-1);
     if (pressed & (kRight | kA)) Turn(1);
     if ((pressed & kA) && g_focus == kRows)
         for (int i = 0; i < kRows; i++) Give(i, g_rows[i].first);
+    if (g_native && pressed) ShowNative();
     return true;
 }
 
@@ -251,7 +301,7 @@ bool graphics_page::Picture(uint32_t windowHeight, screen::Image& image)
 {
     if (!screen::Drawn() || !g_open.load(std::memory_order_relaxed)) return false;
     std::lock_guard lock(g_lock);
-    if (!g_open) return false;
+    if (!g_open || g_native) return false;
     constexpr float kWide = 560, kTop = 74, kStep = 34; const float kTall = kTop + kStep * kLines + 84;
     const uint32_t height = std::max<uint32_t>(300, windowHeight * 72 / 100) & ~1u;
     if (image.version == g_version && image.height == height) return true;

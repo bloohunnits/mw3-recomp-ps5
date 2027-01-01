@@ -8,6 +8,9 @@
 - **Version 0.3 (2026-12-31):** updated over the version before it, main menu at 60 FPS. Its online menus and its speed and delay work were not measured in a match.
 - **Version 0.4 (2026-12-31):** first setup from the disc in 108 seconds, then scripted Survival matches on Resistance, drawn at 4096x2400. 60 FPS. The first match had one pause of 0.7 seconds while a new effect was made; it did not come back in the next match. Updated over 0.3 with the saves unchanged.
 
+- **The 0.7 program, in a separate test app (2026-12-31):** scripted Survival runs on Dome at 4096x2400, steady 60 FPS. Deleting the test app's save and starting again brought it back from the backup. The pause menu shows PS5 Settings.
+- **The finished 0.7 download, in a separate test app (2026-12-31):** setup in 110 seconds, then the Black Ops 2 add-on made from an image with the needed files of a France and Canada disc, and a short run on Dome with the Ray Gun on, drawn at 1440p: steady 60 FPS after the map had loaded. PS5 Settings opened.
+
 **On a computer (2026-12-31):**
 
 - New in 0.4: the setup screens with the film and pictures of a real disc, the PlayStation buttons in menus, pause and friends pages, and the settings page.
@@ -17,4 +20,6 @@
 - The setup's own converter: every file the same as the version the port was made with. The setup's own compiler: every piece of the game compiled.
 - A whole build with `build.sh`. The public sources and the finished PS5 toolchain came from copies on the same computer, so downloading and building those was not part of the test.
 
-**Not tested:** the 0.5 and 0.6 changes on a PS5, two consoles in two homes, PS5 Pro, other firmware versions, long sessions, the campaign and Missions mode. Regular multiplayer is not part of this.
+- New in 0.7: the Black Ops 2 add-on, made from a France and Canada disc, with the settings page before and after.
+
+**Not tested:** other editions of the Black Ops 2 disc, updating from 0.6 to 0.7 on a PS5, playing with a friend on PS5 since 0.5, two consoles in two homes, PS5 Pro, other firmware versions, long sessions, the campaign and Missions mode. Regular multiplayer is not part of this.

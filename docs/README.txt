@@ -1,4 +1,4 @@
-MW3 RECOMP for PS5 (test version)
+MW3 RECOMP for PS5
 
 Plays your own copy of Call of Duty: Modern Warfare 3 (2011, Xbox 360, USA/Europe disc) on a jailbroken PS5, starting with Special Ops Survival.
 No game files are included. You need an .iso of your own disc.
@@ -6,6 +6,11 @@ No game files are included. You need an .iso of your own disc.
 1. Copy the PPSA99134 folder to /data/homebrew/ on the PS5.
 2. Put your .iso in /data/mw3/ on the PS5, or in a folder called mw3 on a USB drive. Leave it there: the game plays from it.
 3. Open MW3 Recomp. The first start builds the game in a few minutes, then the game starts. This happens once.
+
+BLACK OPS 2 ADD-ON (optional)
+Do you also own Black Ops 2 for Xbox 360? Put its .iso in /data/mw3/ too, at any time, and open MW3 Recomp. It makes that game's Ray Gun from your disc.
+Then turn on Ray Gun in PS5 Settings and open the game again. It is in the Survival shop, under Handguns. With a friend, both of you need it.
+Nothing from Black Ops 2 is in this download, and without the disc there is no Ray Gun. Tested with the France and Canada disc; other editions may not work yet.
 
 PLAY WITH A FRIEND
 Both of you: open Special Ops and choose Play with a friend. One of you types the other's code, once. Leave both games open; it can take a minute.
@@ -15,6 +20,9 @@ The game asks your router to open one port while it runs. To get through strict 
 
 This is an unofficial fan project, not connected to or approved by the game's makers. Free software (GPL-3.0): see the legal folder inside PPSA99134.
 If setup stops, open the app again: it goes on where it was. The file setup.txt in the app's folder says what happened.
+
+SAVE BACKUP
+The app keeps a second copy of your save in /data/mw3/save-backup-PPSA99134. If the app is deleted and installed again, the save comes back at the next start.
 
 UPDATING
 Close the game, then copy the new PPSA99134 folder over the old one and say yes to replacing files. Do not delete the old folder: your save is in it. Setup does not run again unless the update needs it. Friends should all use the same version.

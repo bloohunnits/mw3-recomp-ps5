@@ -23,6 +23,8 @@ Parts of these are in this project's own files:
 - [project8-ps5](https://github.com/bloohunnits/project8-ps5), GPL-3.0: the setup, the split and the build steps started from it.
 - [PS5_SwitchWaker](https://github.com/griches/PS5_SwitchWaker): `src/sdl-ps5`. Drivers Zlib, `platform.c/.h` MIT, `sdl.patch` GPL-3.0.
 - [stb_truetype](https://github.com/nothings/stb), as changed by [Dear ImGui](https://github.com/ocornut/imgui), MIT or public domain: in `src/port/third_party/stb`.
+- [libmspack](https://www.cabextract.org.uk/libmspack/) by Stuart Caie, LGPL-2.1, changed for the Xbox 360's packing: `src/port/runtime/xbox_lzx.c`. Its text is in `licenses/third-party/libmspack.txt`.
+- [OpenAssetTools](https://github.com/Laupetin/OpenAssetTools), GPL-3.0: how Black Ops 2's level files are laid out, for `src/port/runtime/bo2_addon.cpp`.
 - AMD FidelityFX FSR 1, MIT: the sharpening in mw3-recomp. Notice in `licenses/third-party/FSR1.txt`.
 - Font, SIL Open Font License 1.1: [Barlow](https://github.com/jpt/barlow) (from mw3-recomp; `src/setup/font.raw` holds its small letters as pictures). The wide letters are our own, drawn by `tools/letters.py`.
 - The icon, banner and home screen pictures are edits of the Modern Warfare 3 box art, which belongs to Activision. They are not under this project's license. The PlayStation button pictures are drawn by `src/port/runtime/button_pictures.cpp`.
@@ -34,7 +36,7 @@ exact versions in `tools/versions.sh`; `build.sh` puts them together.
 
 ## Legal
 
-This project and its download have no files from the disc and no code made from the game. Your PS5 makes those from your disc, only for you. Do not share `game_code.so`, `disc`, or anything
+This project and its download have no files from either disc and no code made from the games. For the Black Ops 2 add-on it has only a list of where things are on that disc. Your PS5 makes those from your disc, only for you. Do not share `game_code.so`, `raygun.pack`, `disc`, or anything
 else made from your disc.
 
 The code here is under the [GPL, version 3](LICENSE), like the project it changes. Files that name another license keep it.

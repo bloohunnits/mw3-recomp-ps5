@@ -26,8 +26,28 @@ Rows in amber take effect the next time you open the game. The game remembers yo
 | Everything unlocked | On: every Survival map and shop item from the start. Off: your own rank opens them, as in the original. Your real rank is kept either way |
 | Button pictures | PlayStation or Xbox |
 | FPS display | Shows the speed on the screen |
+| Back up saves | Keeps a second copy of your save outside the app. On unless you turn it off |
+| Black Ops 2 add-on | Shows **Not added** until you add your own Black Ops 2 disc. Then this row becomes **Ray Gun**. [How to add it](#black-ops-2-add-on) |
+| Ray Gun | Only with the add-on. Off unless you turn it on. Puts the Ray Gun in the Survival shop, under Handguns |
 
 **If it feels slow**, set Resolution one step lower.
+
+## Black Ops 2 add-on
+
+For people who also own Black Ops 2 on Xbox 360. It adds that game's **Ray Gun** to Survival. You can do this at any time. Without it, nothing else changes.
+
+1. Close the game. Copy your Black Ops 2 `.iso` to `/data/mw3/` on the PS5, or to a USB drive. It can lie next to the Modern Warfare 3 one.
+2. Open MW3 Recomp. It finds the disc and makes the Ray Gun from it, before the game starts. A message says when it was added.
+3. Open **PS5 Settings** and turn on **Ray Gun**. Close the game and open it again.
+4. In Survival, buy it in the weapon shop under **Handguns**.
+
+**Good to know**
+
+- The download has nothing from Black Ops 2. Your PS5 makes the Ray Gun from your disc, only for you. Do not share the file it makes, `raygun.pack`.
+- After it was added you can delete the Black Ops 2 `.iso`. Keep the Modern Warfare 3 one.
+- If you delete the app and install it again, add the disc once more.
+- With a friend, both of you need the add-on and both need Ray Gun on.
+- Tested with the France and Canada disc. Other editions may not work yet. If yours does not, a message says so and the game starts as usual. Please [report it](../../issues) with the edition on your box.
 
 ## Play with a friend
 
@@ -72,6 +92,8 @@ Close the game, then copy the new `PPSA99134` folder over the old one. **Do not 
 | `disc` | A small copy from your disc, and where your `.iso` is |
 | `shaders` | Effects your PS5 has already made ready |
 | `game_code.so` | The game's program, built by your PS5 |
+
+**Save backup.** A few seconds after each save, the app copies it to `/data/mw3/save-backup-PPSA99134`. If you delete the app and install it again, your save comes back at the next start. This starts with version 0.7: a save deleted before that is not in the backup.
 
 After an update the setup may run once more by itself.
 

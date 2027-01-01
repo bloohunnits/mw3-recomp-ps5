@@ -10,9 +10,8 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
-#include <set>
 
-#if defined(MW3_TITLE) && !defined(MW3_TITLE_MP)
+#if defined(MW3_TITLE) && !defined(MW3_TITLE_MP) && defined(T_DATA_UiContext)
 
 namespace
 {
@@ -126,9 +125,12 @@ namespace
     // Two rows of our own in the Special Ops menu, "Play with a friend" at the top and "PS5 Settings" above Main Menu, and a prompt beside the
     // first screen's "Set as Default": twins of the title's own items. A row's place and what its focus sets are scripts that hold its number
     // and its name: the twin's say others, and the rows below a new one are moved down.
-    constexpr uint32_t kFocus = kHandlers + 6 * 4, kRowBytes = 0x6000;
+    constexpr uint32_t kFocus = kHandlers + 6 * 4, kRowBytes = 0x10000, kUnderBytes = 0x8000;
     constexpr uint32_t kScriptBytes = 0x50;   // the title keeps the last results in it
     uint32_t g_row = 0, g_play = 0, g_rowEnd = 0, g_rowList = 0, g_promptList = 0;
+    // The row of the settings under Options, in the pause menu and the Campaign menu.
+    struct Under { const char* menu; const char* like; const char* name; uint32_t label, step; uint32_t memory = 0, item = 0, list = 0; bool refused = false; };
+    Under g_under[] = { { "pausedmenu", "PAUSE_LIST_1", "PAUSE_LIST_8", 3, 4 }, { "main_campaign", "CAMPAIGN_BUTTON_LIST_3", "CAMPAIGN_BUTTON_LIST_8", 1, 2 } };
 
     const char* WordsAt(uint8_t* base, uint32_t at) { return at ? reinterpret_cast<const char*>(base + at) : ""; }
     uint32_t Room(uint32_t bytes) { const uint32_t at = g_rowEnd; g_rowEnd += (bytes + 15) & ~15u; return at; }
@@ -182,28 +184,37 @@ namespace
         return item;
     }
     void Say(uint8_t* base, uint32_t item, const char* words) { Store(base, item + kText, Text(base, words)); Store(base, item + kTextStatement, 0); }
-    // `by` rows further down: "20 times its number" in its place, and its number in what its focus sets.
-    // Items of one row may share a script: `moved` are those done.
-    void Down(uint8_t* base, uint32_t item, uint32_t by, std::set<uint32_t>& moved)
+    // `by` rows further down: "20 times its number" in its place, and its number in what its focus sets. The title's menus share
+    // these scripts with each other, so the item gets its own of those changed.
+    void Down(uint8_t* base, uint32_t item, uint32_t by)
     {
-        for (uint32_t i = 0, p = Load(base, item + kFloats + 4), places = Load(base, item + kFloats); i < places; i++)
+        for (uint32_t i = 0, places = Load(base, item + kFloats); i < places; i++)
         {
-            const uint32_t script = Load(base, p + i * 8 + 4), n = script ? Load(base, script) : 0, list = n ? Load(base, script + 4) : 0;
-            if (!moved.insert(script).second) continue;
+            const uint32_t script = Load(base, Load(base, item + kFloats + 4) + i * 8 + 4), n = script ? Load(base, script) : 0, list = n ? Load(base, script + 4) : 0;
             for (uint32_t e = 0; e + 2 < n && n <= 200; e++)
             {
                 const uint32_t at = list + e * 12;
                 const auto whole = [&](uint32_t one) { return Load(base, one) == 1 && Load(base, one + 4) == 0; };
-                if (whole(at) && Load(base, at + 8) == 20 && Load(base, at + 12) == 0 && Load(base, at + 16) == 2 && whole(at + 24)) Store(base, at + 32, Load(base, at + 32) + by);
+                if (!whole(at) || Load(base, at + 8) != 20 || Load(base, at + 12) != 0 || Load(base, at + 16) != 2 || !whole(at + 24)) continue;
+                const uint32_t own = ScriptTwin(base, script, nullptr, 0), where = Load(base, own + 4) + e * 12 + 32, mine = Copy(base, Load(base, item + kFloats + 4), places * 8);
+                Store(base, where, Load(base, where) + by);
+                Store(base, mine + i * 8 + 4, own);
+                Store(base, item + kFloats + 4, mine);
+                break;
             }
         }
         const uint32_t set = Load(base, item + kFocus);
         for (uint32_t i = 0, count = set ? Load(base, set) : 0; i < count; i++)
         {
-            const uint32_t event = Load(base, Load(base, set + 4) + i * 4);
+            uint32_t event = Load(base, Load(base, set + 4) + i * 4);
             if (!Sets(base, event) || std::strcmp(WordsAt(base, Load(base, Load(base, event))), "ui_buttonNavGroupCurrent")) continue;
-            const uint32_t script = Load(base, Load(base, event) + 4);
-            if (Load(base, script) == 1 && moved.insert(script).second) Store(base, Load(base, script + 4) + 8, Load(base, Load(base, script + 4) + 8) + by);
+            if (Load(base, Load(base, Load(base, event) + 4)) != 1) continue;
+            const uint32_t own = Copy(base, set, 8), list = Copy(base, Load(base, set + 4), count * 4);
+            event = Copy(base, event, 8);
+            const uint32_t what = Copy(base, Load(base, event), 8), script = ScriptTwin(base, Load(base, what + 4), nullptr, 0), number = Load(base, script + 4) + 8;
+            Store(base, number, Load(base, number) + by);
+            Store(base, what + 4, script); Store(base, event, what); Store(base, list + i * 4, event); Store(base, own + 4, list); Store(base, item + kFocus, own);
+            break;
         }
     }
     // Two more items in a menu, before the one at `before`.
@@ -242,9 +253,8 @@ namespace
         const auto settings = row(42, "SPECOPS_BUTTON_LIST_6", "SPECOPS_BUTTON_LIST_8", "PS5 SETTINGS");
         const auto play = row(18, "SPECOPS_BUTTON_LIST_0", "SPECOPS_BUTTON_LIST_9", "PLAY WITH A FRIEND");
         g_row = settings.first; g_play = play.first;
-        std::set<uint32_t> moved;
-        for (uint32_t i = 16; i <= 49; i++) Down(base, Item(base, ops, i), i < 46 ? 1 : 2, moved);   // 16 and 17: the lines between the groups
-        for (const uint32_t one : { settings.first, settings.second }) Down(base, one, 2, moved);
+        for (uint32_t i = 16; i <= 49; i++) Down(base, Item(base, ops, i), i < 46 ? 1 : 2);   // 16 and 17: the lines between the groups
+        for (const uint32_t one : { settings.first, settings.second }) Down(base, one, 2);
         // Nine rows are what the title shows before it moves the list up; there are ten now, and room for them.
         const uint32_t focus = Load(base, Item(base, ops, 46) + kFocus);
         for (uint32_t i = 0; i < Load(base, focus); i++)
@@ -258,6 +268,164 @@ namespace
         Say(base, say, "PS5 Settings");
         g_promptList = Grow(base, start, 39, glyph, say);
         LOGI("menus: our rows are in (%u bytes)", g_rowEnd - memory);
+    }
+
+    void OfferUnder(uint8_t* base, Under& u)
+    {
+        const uint32_t menu = u.refused ? 0 : Find(base, u.menu);
+        if (!menu || (u.list && Load(base, menu + kItems) == u.list)) return;
+        const uint32_t count = Load(base, menu + kCount);
+        uint32_t at = 0;
+        while (at < count && std::strcmp(WordsAt(base, Load(base, Item(base, menu, at))), u.like)) at++;
+        if (at + u.step >= count || (!u.memory && !(u.memory = kernel::AllocateGuest(kUnderBytes))))
+        {
+            LOGW("menus: %s is not as expected, no row of our own", u.menu);
+            u.refused = true;
+            return;
+        }
+        std::memset(base + u.memory, 0, kUnderBytes);
+        g_rowEnd = u.memory;
+        const uint32_t name = Text(base, u.name), row = Twin(base, Item(base, menu, at), u.like, name), label = Twin(base, Item(base, menu, at + u.label), u.like, name);
+        Store(base, row, name);
+        Say(base, label, "PS5 SETTINGS");
+        // The rows below, which are all that is left of the list: their places say so.
+        for (uint32_t i = at + u.step; i < count; i++) Down(base, Item(base, menu, i), 1);
+        for (const uint32_t one : { row, label }) Down(base, one, 1);
+        u.list = Grow(base, menu, at + u.step, row, label);
+        u.item = row;
+        LOGI("menus: our row is in %s (%u bytes)", u.menu, g_rowEnd - u.memory);
+    }
+
+    // The page of settings. Its parts are those of the menu it is opened from: the ground, the line under the title, the bar of the chosen row
+    // with its button, and the words of a row. That menu is not drawn while this one is open.
+    constexpr uint32_t kMaterial = 0xAC, kTextStyle = 0x120, kListRows = 18, kListWords = kListRows * 2 + 6, kListLines = 6, kMostGround = 12;
+    constexpr char kListName[] = "popup_ps5_settings";
+    struct Parts { uint32_t ground = 0, title = 0, line = 0, bar = 0, glyph = 0, shadow = 0, words = 0; };
+    native_panel::List g_listPage;
+    bool g_listWant = false, g_listChanged = false;
+    std::atomic<bool> g_listLost{ false }, g_listOpen{ false };
+    uint32_t g_listMenu = 0, g_listItems = 0, g_listText = 0, g_listGround = 0, g_listUnder = 0;
+
+    uint32_t Top(uint8_t* base)
+    {
+        const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
+        return open && open <= 16 ? Load(base, T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4) : 0;
+    }
+    bool Find(uint8_t* base, uint32_t menu, Parts& p)
+    {
+        p = {};
+        const uint32_t count = menu ? Load(base, menu + kCount) : 0;
+        if (count > 400) return false;
+        bool ground = true;
+        for (uint32_t i = 0; i < count; i++)
+        {
+            const uint32_t item = Item(base, menu, i), material = Load(base, item + kMaterial), font = Load(base, item + kFont), style = Load(base, item + kStyle);
+            const char* is = material ? WordsAt(base, Load(base, material)) : "";
+            if (ground && style == 3) p.ground++;
+            else ground = false;
+            if (!p.line && !std::strcmp(is, "navbar_tick")) p.line = item;
+            if (!p.title && font == 9) p.title = item;
+            if (!p.shadow && !std::strcmp(is, "navbar_selection_bar_shadow")) p.shadow = item;
+            if (!p.bar && !std::strcmp(is, "navbar_selection_bar")) { p.bar = item; if (i + 1 < count) p.glyph = Item(base, menu, i + 1); }
+            else if (p.bar && !p.words && item != p.glyph && font == 3 && style == 1) p.words = item;
+        }
+        return p.ground && p.ground <= kMostGround && p.title && p.line && p.bar && p.glyph && p.shadow && p.words;
+    }
+    uint32_t From(uint8_t* base, Parts& p)   // the menu in front, or where that is the first screen, the Campaign's
+    {
+        if (const uint32_t top = Top(base); Find(base, top, p)) return top;
+        const uint32_t campaign = Find(base, "main_campaign");
+        return campaign && Find(base, campaign, p) ? campaign : 0;
+    }
+
+    bool MakeList(uint8_t* base)
+    {
+        Parts p;
+        const uint32_t from = From(base, p);
+        if (!from) return false;
+        constexpr uint32_t kMost = kMostGround + 1 + kListLines + 3 + kListWords;
+        static const uint32_t at = kernel::AllocateGuest(kMenuSize + kDataSize + 32 + kMost * (4 + kItemSize) + kListWords * kLetters);
+        if (!at) return false;
+        const uint32_t data = at + kMenuSize, name = data + kDataSize, list = name + 32, items = list + kMost * 4;
+        std::memcpy(base + at, base + from, kMenuSize);
+        std::memcpy(base + data, base + Load(base, from), kDataSize);
+        for (uint32_t i = 0x18; i < 0x38; i += 4) Store(base, data + i, 0);
+        for (uint32_t i = 0x68; i < 0x78; i += 4) Store(base, data + i, ~0u);   // no item has the focus
+        for (uint32_t i = 0; i < 4; i++) Store(base, at + 4 + kShown + i * 4, 0);
+        std::memcpy(base + name, kListName, sizeof kListName);
+        uint32_t count = 0;
+        g_listText = items + kMost * kItemSize;
+        const auto add = [&](uint32_t like, bool ours) {
+            const uint32_t item = items + count * kItemSize;
+            std::memcpy(base + item, base + like, kItemSize);
+            Store(base, list + count++ * 4, item);
+            Store(base, item + kParent, at);
+            for (uint32_t h = 0; h < 9; h++) Store(base, item + kHandlers + h * 4, 0);
+            if (ours) { Store(base, item + kFloats, 0); Store(base, item + kVisible, 0); Shown(base, item, false); }
+            return item;
+        };
+        for (uint32_t i = 0; i < p.ground; i++) add(Item(base, from, i), false);
+        g_listGround = p.ground;
+        for (uint32_t i = 0; i < kListLines; i++) add(p.line, true);
+        add(p.shadow, true); add(p.bar, true); add(p.glyph, true);
+        const uint32_t title = add(p.title, true);
+        for (uint32_t i = 1; i < kListWords; i++) add(p.words, true);
+        for (uint32_t i = 0; i < kListWords; i++) { const uint32_t item = title + i * kItemSize; Store(base, item + kTextStatement, 0); Store(base, item + kText, g_listText + i * kLetters); }
+        Store(base, at, data); Store(base, at + T_MENU_NAME, name); Store(base, at + kCount, count); Store(base, at + kItems, list);
+        g_listMenu = at; g_listItems = items;
+        return true;
+    }
+
+    void WriteList(uint8_t* base, const native_panel::List& page)
+    {
+        constexpr float kFirst = 34.667f, kStep = 20;
+        const auto set = [&](uint32_t item, float x, float y, float width, float height) {
+            const float r[4] = { x, y, width, height };
+            for (uint32_t i = 0; i < 4; i++) { Real(base, item + kRect + i * 4, r[i]); Real(base, item + kGiven + i * 4, r[i]); }
+            Shown(base, item, true);
+        };
+        const uint32_t lines = g_listItems + g_listGround * kItemSize, shadow = lines + kListLines * kItemSize, bar = shadow + kItemSize, glyph = bar + kItemSize, words = glyph + kItemSize;
+        for (uint32_t i = 0; i < kListLines; i++) Shown(base, lines + i * kItemSize, false);
+        for (uint32_t i = 0; i < kListWords; i++) Shown(base, words + i * kItemSize, false);
+        uint32_t word = 0, line = 0;
+        // Right of 212, as the title's rows are, or from `x` on.
+        const auto say = [&](const std::string& text, float x, float y, float width, uint32_t colour, bool right, bool capitals = true) {
+            if (word >= kListWords || text.empty()) { word++; return; }
+            const uint32_t item = words + word * kItemSize;
+            char* to = reinterpret_cast<char*>(base + g_listText + word++ * kLetters);
+            const size_t n = std::min<size_t>(text.size(), kLetters - 1);
+            std::memcpy(to, text.data(), n); to[n] = 0;
+            set(item, x, y, width, 19.567f);
+            Colour(base, item + kFore, colour);
+            Store(base, item + kAlign, right ? 10 : 8);
+            if (word > 1) Store(base, item + kTextStyle, capitals ? 9 : 0);   // 9 is the title's own for a row: all in capitals
+        };
+        const uint32_t align = Load(base, words + kAlign);
+        say(page.title, -64, 7.667f, 276.667f, 0xFFFFFFFF, true);
+        Store(base, words + kAlign, align);
+        const int count = std::min<int>(int(page.rows.size()), kListRows);
+        for (int i = 0; i < count; i++)
+        {
+            const float y = kFirst + float(i) * kStep;
+            const auto& row = page.rows[size_t(i)];
+            say(row.name, -64, y - 1.333f, 276.667f, 0xFFFFFFFF, true);
+            say(row.value, 273.5f, y - 1.333f, 260, row.colour, false);
+            if (row.group && line < kListLines) set(lines + line++ * kItemSize, -46.5f, y - 1.333f, 283.3f, 3.333f);
+        }
+        const float y = kFirst + float(page.chosen) * kStep;
+        set(bar, -88, y, 325.333f, 17.333f);
+        set(shadow, -88, y + 17.333f, 325.333f, 8.667f);
+        set(glyph, 213, y, 21.333f, 16.5f);
+        // What the chosen one does, under the list; on two lines if it is long.
+        const float below = kFirst + float(count) * kStep;
+        if (line < kListLines) set(lines + line * kItemSize, -46.5f, below - 1.333f, 283.3f, 3.333f);
+        std::string first = page.about, second;
+        if (first.size() > 46)
+            if (const size_t cut = first.rfind(' ', 46); cut != std::string::npos) { second = first.substr(cut + 1); first.resize(cut); }
+        say(first, -64, below - 1.333f, 276.667f, page.aboutColour, true, false);
+        say(second, -64, below + 15, 276.667f, page.aboutColour, true, false);
+        say("Back", 560, 387.5f, 138, 0xFFFFFFFF, true, false);
+        say("@PLATFORM_BACK_BUTTON", 702, 386, 24, 0xFFFFFFFF, false);
     }
 
     void Write(uint8_t* base, const native_panel::Page& page)
@@ -314,7 +482,40 @@ namespace
         return false;
     }
     bool Open(uint8_t* base) { return IsOpen(base, g_menu); }
+
+    void FrameList(PPCContext& ctx, uint8_t* base)
+    {
+        static uint32_t frames = 0;
+        if (!(frames++ % 16)) for (Under& u : g_under) OfferUnder(base, u);
+        std::lock_guard g(g_lock);
+        const bool open = IsOpen(base, g_listMenu);
+        static bool opened = false;
+        const auto back = [&] { if (g_listUnder) Shown(base, g_listUnder + 4, IsOpen(base, g_listUnder)); g_listUnder = 0; };
+        if (!g_listWant)
+        {
+            if (opened) back();
+            opened = false;
+            if (open) Call(ctx, base, kMenusClose, g_listMenu);
+            g_listOpen = false;
+            return;
+        }
+        if (!open && opened) { back(); opened = false; g_listWant = false; g_listLost = true; g_listOpen = false; return; }
+        if (!open && !MakeList(base)) { g_listWant = false; g_listLost = true; g_listOpen = false; return; }
+        if (!open || g_listChanged) WriteList(base, g_listPage);
+        g_listChanged = false;
+        if (open) return;
+        opened = true;
+        const uint32_t under = Top(base);
+        Call(ctx, base, kMenusOpen, g_listMenu);
+        g_listUnder = under;
+        if (under) Shown(base, under + 4, false);
+    }
 }
+
+bool native_panel::ListReady(uint8_t* base) { Parts p; return g_listOpen || From(base, p); }
+bool native_panel::ListLost() { return g_listLost.exchange(false); }
+void native_panel::ShowList(List list) { std::lock_guard g(g_lock); g_listPage = std::move(list); g_listWant = g_listChanged = true; g_listOpen = true; }
+void native_panel::HideList() { std::lock_guard g(g_lock); g_listWant = false; }
 
 bool native_panel::InMenus() { return g_menus.load(std::memory_order_relaxed); }
 bool native_panel::Lost() { return g_lost.exchange(false); }
@@ -326,8 +527,9 @@ void native_panel::Leave() { Hide(); g_leave = true; }
 native_panel::Offer native_panel::Offered(uint8_t* base)
 {
     const uint32_t open = Load(base, T_DATA_UiContext + T_UI_OPEN_MENUS);
-    const uint32_t top = g_row && open && open <= 16 ? Load(base, T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4) : 0, items = top ? Load(base, top + kItems) : 0;
-    return !items ? Offer::None : items == g_promptList ? Offer::Prompt : items != g_rowList ? Offer::None : Load(base, g_row + kShown) & 2 ? Offer::Row : Load(base, g_play + kShown) & 2 ? Offer::Play : Offer::None;
+    const uint32_t top = open && open <= 16 ? Load(base, T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4) : 0, items = top ? Load(base, top + kItems) : 0;
+    for (const Under& u : g_under) if (items && items == u.list) return Load(base, u.item + kShown) & 2 ? Offer::Row : Offer::None;
+    return !items || !g_row ? Offer::None : items == g_promptList ? Offer::Prompt : items != g_rowList ? Offer::None : Load(base, g_row + kShown) & 2 ? Offer::Row : Load(base, g_play + kShown) & 2 ? Offer::Play : Offer::None;
 }
 
 bool native_panel::Front(uint8_t* base)
@@ -359,6 +561,7 @@ void native_panel::Frame(PPCContext& ctx, uint8_t* base)
         }
     }
     ::Offer(base);
+    FrameList(ctx, base);
     if (!g_ready) return;
     Patch(base, friends, actions);
     {
@@ -390,6 +593,10 @@ void native_panel::Frame(PPCContext& ctx, uint8_t* base)
 bool native_panel::Ready() { return false; }
 native_panel::Offer native_panel::Offered(uint8_t*) { return Offer::None; }
 bool native_panel::Lost() { return false; }
+bool native_panel::ListReady(uint8_t*) { return false; }
+bool native_panel::ListLost() { return false; }
+void native_panel::ShowList(List) {}
+void native_panel::HideList() {}
 bool native_panel::InMenus() { return false; }
 void native_panel::Show(Page) {}
 void native_panel::Hide() {}

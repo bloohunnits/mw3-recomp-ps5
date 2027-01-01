@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index b74f75f..2cea8cc 100644
+index b74f75f..04a8cbe 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -242,6 +242,10 @@ option(MW2_LOGGING "Emit the runtime's log" ON)
@@ -30,7 +30,18 @@ index b74f75f..2cea8cc 100644
  
  # ---- which executable ------------------------------------------------------
  # The disc carries two: default.xex (the campaign and special ops) and
-@@ -818,6 +826,7 @@ set(MW2_ONLINE_SOURCES
+@@ -726,6 +734,10 @@ file(GLOB RUNTIME_SOURCES CONFIGURE_DEPENDS
+ # The disc image's reader, which the installer shares: the file layer reads the
+ # game out of an image where it lies (runtime/kernel/volume.h).
+ list(APPEND RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/launcher/disc.cpp")
++# The Black Ops II add-on's unpacker (runtime/bo2_addon.h), with libmspack's headers.
++enable_language(C)
++list(APPEND RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/runtime/xbox_lzx.c")
++set_source_files_properties("${CMAKE_SOURCE_DIR}/runtime/xbox_lzx.c" PROPERTIES COMPILE_OPTIONS "-w;-I${CMAKE_SOURCE_DIR}/XenonRecomp/thirdparty/libmspack/libmspack/mspack")
+ 
+ # What this build's shaders come out as (runtime/gpu/vulkan/shader_build.h):
+ # a SHA-256 of the sources that decide it, the translator's and the pipeline
+@@ -818,6 +830,7 @@ set(MW2_ONLINE_SOURCES
      "${CMAKE_SOURCE_DIR}/runtime/online/service.cpp"
      "${CMAKE_SOURCE_DIR}/runtime/online/players.cpp"
      "${CMAKE_SOURCE_DIR}/runtime/online/lan.cpp"
@@ -38,7 +49,7 @@ index b74f75f..2cea8cc 100644
      "${CMAKE_SOURCE_DIR}/runtime/online/server.cpp"
      "${CMAKE_SOURCE_DIR}/runtime/online/steam.cpp"
      "${CMAKE_SOURCE_DIR}/runtime/online/demonware.cpp"
-@@ -841,6 +850,18 @@ set(MW2_OUTPUT_NAME "${MW2_LIBRARY_NAME}")
+@@ -841,6 +854,18 @@ set(MW2_OUTPUT_NAME "${MW2_LIBRARY_NAME}")
  set_target_properties(mw2 PROPERTIES OUTPUT_NAME "${MW2_OUTPUT_NAME}")
  target_link_libraries(mw2 PRIVATE ppc_recomp)
  target_compile_options(mw2 PRIVATE ${MW2_ARCH_OPTIONS})
@@ -57,7 +68,7 @@ index b74f75f..2cea8cc 100644
  if(MW2_X86_LEVEL STREQUAL "x86-64")
      # Explicit baseline diagnostic builds use SIMDe's portable fallbacks.
      set_property(SOURCE "${CMAKE_SOURCE_DIR}/runtime/cpu_level.cpp"
-@@ -849,7 +870,13 @@ endif()
+@@ -849,7 +874,13 @@ endif()
  # The one file that must run on any x86-64 processor: it checks for the others.
  # Compiled to machine code at once, so the link-time optimiser cannot mix it
  # with code of the higher level.
@@ -72,7 +83,7 @@ index b74f75f..2cea8cc 100644
  if(MW2_PGO_TRAINING)
      # The runtime leaves with _exit, which writes no profile: this writes it first.
      target_sources(mw2 PRIVATE "${CMAKE_SOURCE_DIR}/runtime/pgo/training.cpp")
-@@ -1080,8 +1107,10 @@ elseif(ANDROID)
+@@ -1080,8 +1111,10 @@ elseif(ANDROID)
  else()
      # The sub_XXXXXXXX guest functions exported so backtrace_symbols can name
      # them, and nothing else (runtime/exports.list).
@@ -83,7 +94,7 @@ index b74f75f..2cea8cc 100644
      set_property(TARGET mw2 APPEND PROPERTY LINK_DEPENDS
          ${CMAKE_CURRENT_SOURCE_DIR}/runtime/exports.list)
      if(MW2_PORTABLE)
-@@ -1089,7 +1118,11 @@ else()
+@@ -1089,7 +1122,11 @@ else()
      endif()
  endif()
  
@@ -96,7 +107,7 @@ index b74f75f..2cea8cc 100644
      include(FetchContent)
      FetchContent_Declare(SDL3
          GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-@@ -1137,6 +1170,18 @@ endif()
+@@ -1137,6 +1174,18 @@ endif()
  if(NOT WIN32 AND NOT ANDROID)
      target_link_libraries(mw2 PRIVATE pthread)
  endif()
@@ -115,7 +126,7 @@ index b74f75f..2cea8cc 100644
  
  # The two tools below are for working on the renderer, on Linux.
  if(NOT WIN32 AND NOT ANDROID)
-@@ -1202,16 +1247,40 @@ endif()
+@@ -1202,16 +1251,40 @@ endif()
  # the disc's executables and is in no repository, so a CI runner has none of it
  # (.github/workflows/tests.yml). Including it here is what keeps a local `ctest`
  # running exactly what CI runs.
@@ -159,10 +170,28 @@ index b74f75f..2cea8cc 100644
      FetchContent_Declare(imgui
          GIT_REPOSITORY https://github.com/ocornut/imgui.git
 diff --git a/docs/switches.md b/docs/switches.md
-index b9fac9d..6ec28c2 100644
+index b9fac9d..bd83b71 100644
 --- a/docs/switches.md
 +++ b/docs/switches.md
-@@ -340,6 +340,9 @@ walking to it.
+@@ -76,6 +76,8 @@ them as unset whatever the environment says, and also drops the keys `F5`, `F7`,
+ | `MW2_SCRIPT_DUMP=<folder>` | R | Modern Warfare 3: every script of the game's own that a level loads is written there as source, by its path, for reading or for a mod to start from ([mods.md](mods.md)) |
+ | `MW2_TRACE_MODS=1` | R | Modern Warfare 3: logs each script and raw file the game asks its asset database for, once: the paths a mod's file can stand for |
+ | `MW2_UNLOCK_ALL=0` | R | Every title: gives the game's own progression back. The switch is **on unless it is set to `0`** (unset and empty are on): everything a game locks behind rank or progress is unlocked, without lowering or losing anything the player earned. What that is in each game, how it is done and what stays locked is in [unlocks.md](unlocks.md). The Android app's "Unlock everything" (Settings, the last tab; on by default) writes `1` or `0`, the Windows setup writes `MW2_UNLOCK_ALL=1` into `.env`, and Modern Warfare 2's launcher has EVERYTHING UNLOCKED on its PROFILES screen |
++| `MW2_RAY_GUN=1` | R | MW3 Survival: an extra gun in the armory. **Off unless set**; also a row in PS5 Settings. |
++| `MW2_SAVE_BACKUP=0` | | PS5: no copies of the save outside the app. On unless set to `0`; also a row in PS5 Settings. |
+ | `MW2_TRACE_UNLOCKS=1` | R | diagnostics builds: logs every unlock question a title asks (a row of an unlock table, a bit of the profile, a menu's or the script's `getPlayerData` path, a menu's `getProfileData` name) and what the title itself answers, each once: how a menu that still shows a padlock is traced to its check ([unlocks.md](unlocks.md)) |
+ | `MW2_CUSTOM_CAMOS=0` | R | Modern Warfare 3's multiplayer only: the camouflage packs in the game folder's `camos` are not listed in Create a Class, and Gold is drawn as Gold. Unset, every pack there is listed below Gold, each camouflage with its own name, preview and description, chosen per class and weapon and drawn on the weapon in a match; the choices are kept in `saves/custom_camos.txt` and only Gold is written to the stats. One pack is left out, or animated, by `camos/options.txt`, which the Android app's Camo packs screen writes. The log names each pack read and what the weapons wear ([textures.md](textures.md#camouflage-packs)) |
+ | `MW2_BOTS=<n>` | R | How many bots join every match this copy hosts; a larger number than the title takes is cut to its most. 0 to 17 in Modern Warfare 3 and in Modern Warfare 2's disc version (not its title update 6), whose servers have 18 slots; 0 to 23 in Call of Duty 4 and World at War, whose servers have 24 (`T_SV_MAX_CLIENTS` in `runtime/title.h`, less the host's slot); 0 to 11 in Advanced Warfare, Ghosts, Black Ops and Black Ops II, whose bots are the titles' own (`kMostBots` in `runtime/aw_bots.cpp` and `runtime/bo1_bots.cpp`). The Android app's Bots goes to 17, and to 11 in those four (`Prefs.MAX_BOTS`). The rest of this row is `runtime/bots.cpp`, the first four titles: the bots leave when a player needs the slot, and nothing happens in a match somebody else hosts. A match with fewer free slots than bots asked for takes what fits and the log says so once for the match (`bots: 11 asked for, 3 fit: this match has 4 slots ...`): Modern Warfare 2 gives a Split Screen match 4 slots and one made from System Link, Create Game 18 ([multiplayer.md](multiplayer.md#bots-and-unlocks)). They pick a team and a class through the stock menus, shoot at enemies they can see and walk towards the nearest one, feeling their way round walls (the maps have no path data). The Android launcher's Bots entry and Settings → Multiplayer set it, and the app's pause menu changes it in a match. In a match the host's console takes `bots <n>`, `bots +`, `bots -`, `bots skill <0-3>` and `bots class <1-5\|random>` (through `MW2_CONSOLE` too) (`runtime/bots.cpp`) |
+@@ -114,7 +116,7 @@ them as unset whatever the environment says, and also drops the keys `F5`, `F7`,
+ | `setprop debug.mw2.selftest_variants 1` | | an Android system property, not an `MW2_` switch: the driver self-test draws its six variants (the frame drawn other ways: `pre-bind`, `rebind`, `uniform-index`, `large-texture`, `plain-sampler`, `smaller-set`) whatever the frame did, to see them run on a phone that passes ([android.md](android.md#the-self-test-driverselftestkt-runtimegpuvulkanselftestcpp)); on a phone whose frame passes they decide nothing. Unset, they are drawn only after a textured draw of the frame came out wrong, and a `smaller-set` that comes out right then is the way the game draws (`MW2_DRIVER_FORM`) |
+ | `kill -USR2 <pid>` | | every thread's stack, as the watchdog prints them, and the run continues (Linux and Android debug builds), at `[I]`: it is no fault, and the stall watch sends the same signal itself when no world frame has come for a second. A fault's report and the watchdog's (`MW2_WATCHDOG=<seconds>`) are `[E]`. Sent a few times, it tells a stuck thread from a looping one |
+ | `MW2_INPUT_SCRIPT="20:start,26:a"` | | presses pad inputs at wall-clock seconds. An entry names a button (`a b x y lb rb start back up down left right lthumb rthumb`), a trigger (`lt`, `rt`) or a stick direction (`lx+ lx- ly+ ly- rx+ rx- ry+ ry-`), with an optional hold time: `"40:lt:25"` holds the left trigger 25 s. Default hold 0.2 s. A name ending in `@2`, `@3` or `@4` is that player's controller, which the script then stands in for: `"5:a@2"`. `guide` is the Guide button, which opens the sign-in screen. On Windows `at<x>/<y>` rests the first player's mouse pointer at that part of the frame while a menu is up (`"30:at0.25/0.2:1"`: a quarter of the way across, a fifth of the way down, for a second) `click` holds its left button, and `turn<dx>/<dy>` moves the mouse that many counts to the right and downwards, evenly over the hold time (`"80:turn1000/0:1"`), with no window in front and no hand |
+-| `MW2_INPUT_LIVE=<file>` | | a script written while the game runs: the file is read ten times a second from where the last read ended, and each new line is an `MW2_INPUT_SCRIPT` whose times count from the moment it is read (`0:ly+:3,1:a`). A line starting with `!` is a console command (`!viewpos`). For driving a level by looking at the dumped frames between lines, which fixed times cannot do |
++| `MW2_INPUT_LIVE=<file>` | | a script written while the game runs: the file is read ten times a second from where the last read ended, and each new line is an `MW2_INPUT_SCRIPT` whose times count from the moment it is read (`0:ly+:3,1:a`). A line starting with `!` is a console command (`!viewpos`). For driving a level by looking at the dumped frames between lines, which fixed times cannot do Also `!live pack` (reads the gun pack anew), `!live frames <folder\|off> <every>` and `!live sound <file\|off>`. |
+ 
+ ## Online
+ 
+@@ -340,6 +342,9 @@ walking to it.
  | `MW2_TRACE_JQ_HELD=1` | | Black Ops: while the game is away (the screen off, the app not in front) and a job worker has not been stopped by the hold -- a game kept for other players, or a build without the hold -- one log line a second for each such worker: how many times it popped, how many of the pops took a batch, the last batch's module, function and the counter it waits for with that counter's value, and how many yields, `Sleep(0)`s and waits for no time the whole process made in that second (`runtime/jq_wait.cpp`). A worker that goes round batches it cannot finish makes none of those calls, which is why the pause gate never reached it; a worker the hold has stopped says nothing |
  | `MW2_TRACE_VOICES=1` | | Black Ops: while the game is away, one log line a second: how many of the sound engine's 222 voice states are in use (the count the title's allocator keeps, `T_VOICE_STATES_IN_USE`; it raises `Com_Error` "ran out of voice states" at 222), held or kept, and how many mixer callbacks were made in that second (188 a second when the mixer runs, which a kept game's does; none held) (`runtime/apu/audio.cpp`) |
  | `MW2_STUTTERS=1` | | from the first 30 consecutive world frames on, logs `STUTTER` for every world frame half as long again as it was due after the previous one or later, with the blanks lost and what the renderer spent the gap on, and `DISPLAY` when a frame is held or dropped by the window; totals at exit, by blanks lost. A frame is due every blank of the display, whatever its rate, or every so many where `MW2_FPS_LIMIT` is a fraction of that rate (25 ms on a 60 Hz display, 12.5 ms at 120). When play stops for a second it logs `STALL` with what every guest thread waits on and every thread's stack (Linux), once a stall; time the Android app's pause holds the game is no stall, and the second counts again from the app's return (`runtime/stall_watch.h`). The pad's Y and `F7` log a `STUTTER MARK` |
@@ -172,6 +201,90 @@ index b9fac9d..6ec28c2 100644
  | `MW2_TEST_REFUSE_DEVICE=1` | | the graphics device is refused as one that lacks descriptor indexing is, to see what the Android app shows in place of a black screen on a device that has everything ([android.md](android.md#a-run-that-shows-nothing)) |
  | `MW2_TEST_NO_FRAMES=1` | | the title's frames never reach the window, as under a driver that takes them and shows nothing: the Android app says so after 30 seconds |
  | `MW2_TEST_MASKED_TEST_LOST=1` | | a draw with every colour channel masked passes the alpha test everywhere (the depth prepass and the shadow casters of fences, grass and leaves write their whole cards): the picture of mw2-recomp #2 on a device that tests, to see where a title's cutouts depend on that prepass. The driver fault itself is a Mali's loss of the depth state at a pipeline bind (`MW2_STATE_AFTER_BIND`), which leaves the same pixels on the K56 |
+diff --git a/runtime/apu/audio.cpp b/runtime/apu/audio.cpp
+index 329477b..a6ea8bf 100644
+--- a/runtime/apu/audio.cpp
++++ b/runtime/apu/audio.cpp
+@@ -7,6 +7,7 @@
+ // still runs at the nominal rate either way, because the title's sound state
+ // machines advance inside it and a silent run must still finish its sounds.
+ #include <ppc_recomp_shared.h>
++#include "live_record.h"
+ #include "audio.h"
+ #include "../audio_cushion.h"
+ #include "../diagnostics.h"
+@@ -111,10 +112,20 @@ namespace
+     // a run ends by the process being killed.
+     void Dump(uint32_t samplesGuestAddress)
+     {
+-        static const char* path = diag::Text("MW2_AUDIO_DUMP");
+-        if (!path) return;
+-        static std::FILE* file = std::fopen(path, "wb");
++        static const char* const first = diag::Text("MW2_AUDIO_DUMP");
++        static const char* was = nullptr;
++        static std::FILE* file = nullptr;
+         static uint32_t bytes = 0, frames = 0;
++        const char* live = diag::live::sound.load(std::memory_order_relaxed);
++        const char* path = live ? live : first;
++        if (path != was)
++        {
++            if (file) std::fclose(file);
++            file = path && *path ? std::fopen(path, "wb") : nullptr;
++            bytes = frames = 0;
++            was = path;
++        }
++        if (!path || !*path) return;
+         if (!file)
+         {
+             static bool warned = false;
+diff --git a/runtime/console.cpp b/runtime/console.cpp
+index f5f4deb..f0ebf31 100644
+--- a/runtime/console.cpp
++++ b/runtime/console.cpp
+@@ -20,11 +20,34 @@
+ #include "console_queue.h"
+ #include "bots.h"
+ #include "diagnostics.h"
++#include "live_record.h"
+ #include "match_options.h"
++#include "ray_gun.h"
+ 
++#include <cstdio>
+ #include <cstring>
+ #include <string>
+ 
++namespace
++{
++    // Lines for whoever works on the port with one run kept open (live.py), by MW2_INPUT_LIVE: "pack" reads the gun's pack again; "frames
++    // <folder> <every>" and "sound <file>" start a recording, "off" in place of the folder and the file ends it.
++    void Live(PPCContext& ctx, uint8_t* base, const std::string& line)
++    {
++        char what[16]{}, where[400]{};
++        unsigned every = 1;
++        std::sscanf(line.c_str(), "%15s %399s %u", what, where, &every);
++        const char* to = !where[0] || !std::strcmp(where, "off") ? "" : strdup(where);      // the recorders keep it
++        bool done = true;
++        if (!std::strcmp(what, "pack")) done = ray_gun::Again(ctx, base);
++        else if (!std::strcmp(what, "frames")) { diag::live::every = every ? every : 1; diag::live::frames = to; }
++        else if (!std::strcmp(what, "sound")) diag::live::sound = to;
++        else done = false;
++        static int count = 0;
++        LOGI("live: %s %s, line %d", line.c_str(), done ? "done" : "FAILED", ++count);
++    }
++}
++
+ void console::Pump(PPCContext& ctx, uint8_t* base)
+ {
+ #ifdef T_ClientEndFrame
+@@ -34,6 +57,8 @@ void console::Pump(PPCContext& ctx, uint8_t* base)
+     bool placing = false;
+     if (!Take(text, placing)) return;
+ 
++    if (diag::kOn && !text.compare(0, 5, "live ")) { Live(ctx, base, text.substr(5)); return; }
++
+     // Cbuf_AddText wants a newline-terminated line, the way a .cfg supplies it.
+     if (text.back() != '\n') text += '\n';
+     if (text.size() > 192) { LOGW("console: \"%s\" is too long", text.c_str()); return; }
 diff --git a/runtime/crash.cpp b/runtime/crash.cpp
 index 8257edd..b72ec72 100644
 --- a/runtime/crash.cpp
@@ -323,7 +436,7 @@ index 8257edd..b72ec72 100644
  {
      exit_fault::Hold({ "an indirect call", "to guest", guestAddress, t_name });
 diff --git a/runtime/first_run_safe_area.cpp b/runtime/first_run_safe_area.cpp
-index ee1a7ee..88b4b7f 100644
+index ee1a7ee..7898185 100644
 --- a/runtime/first_run_safe_area.cpp
 +++ b/runtime/first_run_safe_area.cpp
 @@ -42,8 +42,18 @@
@@ -345,7 +458,7 @@ index ee1a7ee..88b4b7f 100644
  #include <cstdint>
  
  namespace
-@@ -129,10 +139,184 @@ namespace
+@@ -129,10 +139,185 @@ namespace
      }
  }
  
@@ -461,9 +574,10 @@ index ee1a7ee..88b4b7f 100644
 +{
 +    using graphics_page::From;
 +    const uint32_t open = PPC_LOAD_U32(T_DATA_UiContext + T_UI_OPEN_MENUS);
-+    if (open && open <= 16 && SameName(MenuName(base, PPC_LOAD_U32(T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4)), "pausedmenu")) return From::Pause;
 +    const auto offered = native_panel::Offered(base);
-+    return offered == native_panel::Offer::Row ? From::Row : offered == native_panel::Offer::Prompt ? From::Prompt : From::Nowhere;
++    if (offered == native_panel::Offer::Row) return From::Row;
++    if (open && open <= 16 && SameName(MenuName(base, PPC_LOAD_U32(T_DATA_UiContext + T_UI_MENU_STACK + (open - 1) * 4)), "pausedmenu")) return From::Pause;
++    return offered == native_panel::Offer::Prompt ? From::Prompt : From::Nowhere;
 +}
 +
 +// The title's own Friends page. MW2_TRACE_MENUS=1 says which menu comes to the front.
@@ -556,10 +670,18 @@ index 3123ab0..0be448a 100644
      // title's: a first run is starting. Called by XamUserReadProfileSettings.
      void FreshProfile();
 diff --git a/runtime/gpu/command_processor.cpp b/runtime/gpu/command_processor.cpp
-index 7991013..ee7877e 100644
+index 7991013..fde2acd 100644
 --- a/runtime/gpu/command_processor.cpp
 +++ b/runtime/gpu/command_processor.cpp
-@@ -13,6 +13,7 @@
+@@ -1,6 +1,7 @@
+ // The command processor: executes the PM4 stream the title's own D3D9 builds,
+ // the way the Xenos front end does -- registers, constants, shader loads,
+ // memory writes, waits, events and draws, in stream order.
++#include "ray_gun.h"
+ #include <ppc_recomp_shared.h>
+ #include "internal.h"
+ #include "../pacing_trace.h"
+@@ -13,6 +14,7 @@
  #include "../guest.h"
  #include "../image_move.h"
  #include "../log.h"
@@ -567,7 +689,30 @@ index 7991013..ee7877e 100644
  #include "../platform.h"
  #include "../kernel/kernel.h"
  #include "vulkan/renderer.h"
-@@ -746,6 +747,7 @@ namespace
+@@ -630,7 +632,21 @@ namespace
+                 call.pixelHash = g.shaderHash[1];
+                 g_lastVertexHash.store(call.vertexHash, std::memory_order_relaxed);
+                 g_lastPixelHash.store(call.pixelHash, std::memory_order_relaxed);
+-                vk::renderer::Draw(g.registers, call);
++                // The Ray Gun's pictures are its own (ray_gun.h).
++                if (call.indexAddress && ray_gun::Drawn(call.indexAddress))
++                {
++                    const auto mark = [](bool on) {
++                        for (uint32_t slot = 0; slot < 16; slot++)
++                        {
++                            const uint32_t at = gpu::kConstantBaseFetch + slot * 6;
++                            if ((g.registers[at] & 3) == 2) g.registers.Write(at + 5, on ? g.registers[at + 5] | ray_gun::kMark : g.registers[at + 5] & ~ray_gun::kMark);
++                        }
++                    };
++                    mark(true);
++                    vk::renderer::Draw(g.registers, call);
++                    mark(false);
++                }
++                else vk::renderer::Draw(g.registers, call);
+             }
+         }
+         TraceDraw(draw, indexed, dmaBase, dmaSize);
+@@ -746,6 +762,7 @@ namespace
          }
          const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(waited()).count();
          g.regMemWaitMicros += uint64_t(micros);
@@ -1015,7 +1160,7 @@ index 59197e2..940c2a7 100644
      // Part of a texture, for one the title rewrites a little of every frame
      // (MW2's model lighting volume: 2 MB, a few pages a frame): a box of the
 diff --git a/runtime/gpu/texture_replace.cpp b/runtime/gpu/texture_replace.cpp
-index 899ca54..4387f56 100644
+index 899ca54..26e3db9 100644
 --- a/runtime/gpu/texture_replace.cpp
 +++ b/runtime/gpu/texture_replace.cpp
 @@ -154,7 +154,8 @@ namespace
@@ -1037,12 +1182,30 @@ index 899ca54..4387f56 100644
  
                  // A frame: by a number after the key, or by a number alone in
                  // the key's folder. Nine digits keep it clear of a key.
-@@ -469,6 +470,42 @@ namespace
+@@ -218,6 +219,17 @@ namespace
+                 if (const auto rate = rates.find(key); rate != rates.end()) entry.fps = rate->second;
+                 s.animated++;
+             }
++            // The states a streamed texture is drawn in before its last share the last one's picture (states.txt: key, key of the last).
++            if (std::ifstream states(s.folder / "states.txt"); states)
++                for (std::string line; std::getline(states, line);)
++                {
++                    if (line.size() < 33) continue;
++                    const uint64_t key = KeyNamed(line.substr(0, 16)), last = KeyNamed(line.substr(17, 16));
++                    const auto found = key && last ? s.index.find(last) : s.index.end();
++                    if (found == s.index.end() || s.index.contains(key)) continue;
++                    const fs::path file = found->second.file;
++                    s.index[key].file = file;
++                }
+             LOGI("textures: %zu replacements in %s, %zu of them animated", s.index.size(),
+                  Utf8(fs::absolute(s.folder, ec)).c_str(), s.animated);
+         }
+@@ -469,6 +481,42 @@ namespace
          for (size_t at = 3; at < size; at += 4) rgba[at] = from[at];
      }
  
-+    // A picture already in the console's own compression (.bct, tools/hd_textures.py): "BCT1", the title's format number (18 or 20,
-+    // DXT1 or DXT4_5), width, height and levels as dwords, then the levels' blocks one after another. It is uploaded as it lies: a
++    // A picture already in the console's own compression (.bct, tools/hd_textures.py): "BCT1", the title's format number (18, 19, 20,
++    // 49 or 59: DXT1, DXT2_3, DXT4_5, DXN, DXT5A), width, height and levels as dwords, then the levels' blocks one after another. It is uploaded as it lies: a
 +    // quarter to an eighth of the memory of a PNG's texels, and nothing to decode while the game waits.
 +    bool ReadCompressed(const fs::path& path, uint32_t format, gpu::TextureData& out, const char*& error)
 +    {
@@ -1050,11 +1213,11 @@ index 899ca54..4387f56 100644
 +        uint32_t head[5]{};
 +        in.read(reinterpret_cast<char*>(head), sizeof head);
 +        if (!in || std::memcmp(head, "BCT1", 4)) { error = "not a BCT1 file"; return false; }
-+        if (head[1] != format || (format != 18 && format != 20)) { error = "of another format than the title's texture"; return false; }
++        if (head[1] != format || (format != 18 && format != 19 && format != 20 && format != 49 && format != 59)) { error = "of another format than the title's texture"; return false; }
 +        if (!head[2] || !head[3] || head[2] > 8192 || head[3] > 8192 || !head[4] || head[4] > 14) { error = "of no size, or too large"; return false; }
 +        out.width = head[2];
 +        out.height = head[3];
-+        out.bytesPerBlock = format == 18 ? 8 : 16;
++        out.bytesPerBlock = format == 18 || format == 59 ? 8 : 16;
 +        out.blocksWide = (out.width + 3) / 4;
 +        out.blocksHigh = (out.height + 3) / 4;
 +        size_t end = 0;
@@ -1080,7 +1243,7 @@ index 899ca54..4387f56 100644
      // A replacement's file as the texture the cache uploads in the original's
      // place, at the size given when there is one, and with the alpha of
      // `alphaOf` when that is given and the file has none.
-@@ -476,6 +513,7 @@ namespace
+@@ -476,6 +524,7 @@ namespace
                  const char*& error, uint32_t toWidth = 0, uint32_t toHeight = 0,
                  const gpu::TextureData* alphaOf = nullptr)
      {
@@ -1088,7 +1251,7 @@ index 899ca54..4387f56 100644
          uint32_t width = 0, height = 0;
          if (!ReadPicture(path, out.bytes, width, height, error)) return false;
          if (toWidth && toHeight) Resize(out.bytes, width, height, toWidth, toHeight);
-@@ -900,6 +938,18 @@ std::shared_ptr<const gpu::TextureData> gpu::replace::Load(uint64_t key,
+@@ -900,6 +949,18 @@ std::shared_ptr<const gpu::TextureData> gpu::replace::Load(uint64_t key,
      return entry->pictures[now];
  }
  
@@ -1107,6 +1270,17 @@ index 899ca54..4387f56 100644
  std::shared_ptr<const gpu::TextureData> gpu::replace::Due(uint64_t key, uint32_t& shown)
  {
      std::lock_guard lock(s.lock);
+@@ -959,6 +1020,10 @@ void gpu::replace::Dump(uint64_t key, const TextureData& data, const TextureFetc
+         png::Write(s.dumps / (std::string(name) + ".png"), rgba.data(), level.width,
+                    level.height * level.layers);
+ 
++    // A relief's blocks as they are (two of eight bytes, red and green).
++    if (!picture && fetch.Format() == 49)
++        if (std::ofstream raw(s.dumps / (std::string(name) + ".dxn"), std::ios::binary); raw)
++            raw.write(reinterpret_cast<const char*>(bytes), std::streamsize(level.size));
+     const char* format = TextureFormatName(fetch.Format());
+     char line[256];
+     std::snprintf(line, sizeof line, "%s %s %ux%u, %zu levels%s%s%s\n", name,
 diff --git a/runtime/gpu/texture_replace.h b/runtime/gpu/texture_replace.h
 index f2b5367..7a22f5b 100644
 --- a/runtime/gpu/texture_replace.h
@@ -1170,6 +1344,75 @@ index a9caed3..070c91f 100644
      uint32_t families = 0;
      vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, nullptr);
      std::vector<VkQueueFamilyProperties> properties(families);
+diff --git a/runtime/gpu/vulkan/image_memory.cpp b/runtime/gpu/vulkan/image_memory.cpp
+index fd44a79..c446ae2 100644
+--- a/runtime/gpu/vulkan/image_memory.cpp
++++ b/runtime/gpu/vulkan/image_memory.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <iterator>
+ #include <map>
++#include <mutex>
+ #include <vector>
+ 
+ namespace
+@@ -24,6 +25,7 @@ namespace
+     std::vector<Block> g_blocks;   // a freed block's entry is kept, empty, and reused
+     uint32_t g_last = 0;           // the block the last range came from
+     Totals g_totals;
++    std::mutex g_lock;
+ 
+     // The first free range of the block that holds `size` at `alignment`.
+     bool Carve(Block& block, VkDeviceSize size, VkDeviceSize alignment, VkDeviceSize& offset)
+@@ -46,6 +48,8 @@ namespace
+ 
+ Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& needs, uint32_t type)
+ {
++    std::lock_guard one(g_lock);
++
+     Range range;
+     range.size = needs.size;
+     const VkDeviceSize alignment = needs.alignment ? needs.alignment : 1;
+@@ -101,6 +105,8 @@ Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& nee
+ 
+ void vk::imagememory::Free(VkDevice device, Range& range)
+ {
++    std::lock_guard one(g_lock);
++
+     if (!range) return;
+     if (range.block == UINT32_MAX)
+     {
+@@ -151,6 +157,8 @@ void vk::imagememory::Free(VkDevice device, Range& range)
+ 
+ void vk::imagememory::Shutdown(VkDevice device)
+ {
++    std::lock_guard one(g_lock);
++
+     for (Block& block : g_blocks)
+         if (block.memory) vkFreeMemory(device, block.memory, nullptr);
+     g_blocks.clear();
+@@ -158,6 +166,8 @@ void vk::imagememory::Shutdown(VkDevice device)
+     g_totals = Totals{};
+ }
+ 
+-vk::imagememory::Totals vk::imagememory::Held() { return g_totals; }
++vk::imagememory::Totals vk::imagememory::Held() {
++    std::lock_guard one(g_lock);
++ return g_totals; }
+ 
+ #endif  // MW2_HAVE_VULKAN
+diff --git a/runtime/gpu/vulkan/image_memory.h b/runtime/gpu/vulkan/image_memory.h
+index 718e2f7..27a1849 100644
+--- a/runtime/gpu/vulkan/image_memory.h
++++ b/runtime/gpu/vulkan/image_memory.h
+@@ -30,6 +30,7 @@ namespace vk::imagememory
+         explicit operator bool() const { return memory != VK_NULL_HANDLE; }
+     };
+ 
++    // On any thread.
+     // A range that meets `needs` in memory of type `type`; empty when the
+     // device has none left.
+     Range Allocate(VkDevice device, const VkMemoryRequirements& needs, uint32_t type);
 diff --git a/runtime/gpu/vulkan/loader.cpp b/runtime/gpu/vulkan/loader.cpp
 index 3624b2a..dc56da4 100644
 --- a/runtime/gpu/vulkan/loader.cpp
@@ -1520,10 +1763,49 @@ index 9240a93..b9d9af6 100644
  #endif
      void EncodeIndices16(const uint8_t* source, uint32_t* out, uint32_t count, uint32_t first,
 diff --git a/runtime/gpu/vulkan/renderer_diagnostics.cpp b/runtime/gpu/vulkan/renderer_diagnostics.cpp
-index 6f390fe..6251d10 100644
+index 6f390fe..b335e45 100644
 --- a/runtime/gpu/vulkan/renderer_diagnostics.cpp
 +++ b/runtime/gpu/vulkan/renderer_diagnostics.cpp
-@@ -1153,6 +1153,7 @@ void vk::renderer::Report()
+@@ -1,5 +1,6 @@
+ // The switches that look at what the renderer drew -- frame and target dumps,
+ // the flash recorder, the traces -- and the report.
++#include "live_record.h"
+ #include "renderer_state.h"
+ #include "../../diagnostics.h"
+ #include "capture.h"
+@@ -69,6 +70,7 @@ namespace vk::renderer::detail
+     const char* FrameDumpDirectory()
+     {
+         static const char* dir = diag::Text("MW2_DUMP_FRAMES");
++        if (const char* now = diag::live::frames.load(std::memory_order_relaxed)) return *now ? now : nullptr;
+         return dir;
+     }
+ 
+@@ -89,6 +91,7 @@ namespace vk::renderer::detail
+     uint64_t FrameDumpEvery()
+     {
+         static const uint64_t n = std::max<uint64_t>(diag::Number("MW2_DUMP_FRAME_EVERY", 600), 1);
++        if (diag::live::frames.load(std::memory_order_relaxed)) return diag::live::every.load(std::memory_order_relaxed);
+         return n;
+     }
+ 
+@@ -130,11 +133,14 @@ namespace vk::renderer::detail
+         std::fprintf(file, "P6\n%u %u\n255\n", width, height);
+         const size_t pixels = size_t(width) * height;
+         size_t lit = 0;
++        // In one piece: a write a pixel takes seconds on a PS5.
++        std::vector<uint8_t> rgb(pixels * 3);
+         for (size_t i = 0; i < pixels; i++)
+         {
+-            std::fwrite(rgba + i * 4, 1, 3, file);
++            std::memcpy(&rgb[i * 3], rgba + i * 4, 3);
+             lit += (rgba[i * 4] || rgba[i * 4 + 1] || rgba[i * 4 + 2]);
+         }
++        std::fwrite(rgb.data(), 1, rgb.size(), file);
+         std::fclose(file);
+         LOGI("renderer: wrote %s (%zu%% of pixels not black)", path, pixels ? lit * 100 / pixels : 0);
+     }
+@@ -1153,6 +1159,7 @@ void vk::renderer::Report()
               (unsigned long long)g.segments,
               (unsigned long long)(g.segments - g.streamWriteSegments),
               (unsigned long long)g.completions, (unsigned long long)g.streamWriteSegments);
@@ -1937,16 +2219,25 @@ index ac06534..79aa390 100644
          DPdx = 207, DPdy = 208,
          ConvertFToU = 109, ConvertFToS = 110, ConvertSToF = 111,
 diff --git a/runtime/gpu/vulkan/texture_cache.cpp b/runtime/gpu/vulkan/texture_cache.cpp
-index 218c873..fb12dd4 100644
+index 218c873..8705ffb 100644
 --- a/runtime/gpu/vulkan/texture_cache.cpp
 +++ b/runtime/gpu/vulkan/texture_cache.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
++#include "ray_gun.h"
  #include "texture_cache.h"
 +#include "../../button_pictures.h"
  #include "../../diagnostics.h"
  
  #include "pipeline.h"
-@@ -66,6 +67,7 @@ uint64_t vk::textures::LiveBytes() { return 0; }
+@@ -7,6 +9,7 @@
+ #include "bc_decoder.h"
+ #include "../texture.h"
+ #include "../texture_replace.h"
++#include "../hd_pack.h"
+ #include "../memory_watch.h"
+ #include "renderer.h"
+ #include "../../crash.h"
+@@ -66,6 +69,7 @@ uint64_t vk::textures::LiveBytes() { return 0; }
  uint64_t vk::textures::Budget() { return 0; }
  void vk::textures::SetBudget(uint64_t) {}
  void vk::textures::MemoryWritten(uint32_t, uint32_t) {}
@@ -1954,7 +2245,17 @@ index 218c873..fb12dd4 100644
  uint64_t vk::textures::Epoch() { return 0; }
  uint32_t vk::textures::NameOf(uint64_t) { return 0; }
  void vk::textures::Rebind(uint64_t) {}
-@@ -269,6 +271,11 @@ namespace
+@@ -82,7 +86,9 @@ void vk::textures::UploadAhead() {}
+ #include <condition_variable>
+ #include <cstring>
+ #include <map>
++#include <memory>
+ #include <deque>
++#include <utility>
+ #include <mutex>
+ #include <string>
+ #include <thread>
+@@ -269,6 +275,14 @@ namespace
          // The frame it last became the image of another fetch constant with
          // the same bytes (TakeHeld): once a frame at most.
          uint64_t takenFrame = ~uint64_t(0);
@@ -1963,10 +2264,21 @@ index 218c873..fb12dd4 100644
 +        // Three words of its base as signed (HintOf), or zero where they are not known: most textures of the same shape differ
 +        // in them, which saves signing all of one to find that out.
 +        uint64_t hint = 0;
++        // The picture the pack has for its bytes (gpu/hd_pack.h), and whether this image is made of it; `skin` is then its key.
++        const gpu::hd::Picture* sharp = nullptr;
++        bool isSharp = false;
      };
  
      // Sixteen frames is a quarter of a second at sixty: long enough to be cheap,
-@@ -419,6 +426,9 @@ namespace
+@@ -297,6 +311,7 @@ namespace
+         StagingBuffer staging;
+         VkDeviceSize used = 0, wanted = 0;
+         std::vector<StagingBuffer> overflow;
++        uint64_t turn = 0;   // BeginUploads calls so far: a sharp picture's upload memory is free again at the next
+     };
+     constexpr VkDeviceSize kStagingLeast = 8ull << 20, kStagingMost = 256ull << 20;
+ 
+@@ -419,6 +434,9 @@ namespace
          // addresses (ShapeOf): what an image held of the same bytes at
          // another address is found by.
          std::unordered_multimap<std::array<uint32_t, 6>, uint64_t, WordsHash> byShape;
@@ -1976,7 +2288,89 @@ index 218c873..fb12dd4 100644
          // In front of byFetch, which was 3.6% of the ring consumer on its own:
          // a segment asks for the same few hundred constants over and over, so
          // most lookups are answered here by one multiply and a compare of the
-@@ -796,14 +806,16 @@ namespace
+@@ -477,6 +495,8 @@ namespace
+ 
+     bool Fail(const char* what, const char** error)
+     {
++        static std::mutex lock;   // the HD loader makes images too
++        std::lock_guard one(lock);
+         g.lastError = what;
+         g.failures++;
+         g.failureReasons[g.lastError]++;
+@@ -739,6 +759,37 @@ namespace
+                           VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, kShaders);
+     }
+ 
++    // The command buffer of the slot's open segment, begun if it has not been. Null when there is none to be had.
++    VkCommandBuffer CommandsOf(UploadSlot& slot, const char** error)
++    {
++        if (slot.recording) return slot.commands[slot.segment];
++        // The pool is this thread's alone, so a segment's buffer is made
++        // the first time a submission has that many.
++        if (slot.segment >= slot.commands.size())
++        {
++            VkCommandBufferAllocateInfo allocate{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
++            allocate.commandPool = slot.pool;
++            allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++            allocate.commandBufferCount = 1;
++            VkCommandBuffer made = VK_NULL_HANDLE;
++            if (vkAllocateCommandBuffers(g.device, &allocate, &made) != VK_SUCCESS)
++            {
++                Fail("no upload command buffer", error);
++                return VK_NULL_HANDLE;
++            }
++            slot.commands.push_back(made);
++        }
++        VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
++        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
++        if (vkBeginCommandBuffer(slot.commands[slot.segment], &begin) != VK_SUCCESS)
++        {
++            Fail("no upload command buffer", error);
++            return VK_NULL_HANDLE;
++        }
++        slot.recording = true;
++        return slot.commands[slot.segment];
++    }
++
+     // Room for `size` bytes in the slot's staging, in the command buffer of
+     // its open segment, which is begun if it has not been: where to write
+     // them, and the buffer and offset a copy command names. Null when there
+@@ -746,33 +797,7 @@ namespace
+     uint8_t* StagingFor(UploadSlot& slot, size_t size, VkBuffer& buffer, VkDeviceSize& offset,
+                         const char** error)
+     {
+-        if (!slot.recording)
+-        {
+-            // The pool is this thread's alone, so a segment's buffer is made
+-            // the first time a submission has that many.
+-            if (slot.segment >= slot.commands.size())
+-            {
+-                VkCommandBufferAllocateInfo allocate{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+-                allocate.commandPool = slot.pool;
+-                allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+-                allocate.commandBufferCount = 1;
+-                VkCommandBuffer made = VK_NULL_HANDLE;
+-                if (vkAllocateCommandBuffers(g.device, &allocate, &made) != VK_SUCCESS)
+-                {
+-                    Fail("no upload command buffer", error);
+-                    return nullptr;
+-                }
+-                slot.commands.push_back(made);
+-            }
+-            VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+-            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+-            if (vkBeginCommandBuffer(slot.commands[slot.segment], &begin) != VK_SUCCESS)
+-            {
+-                Fail("no upload command buffer", error);
+-                return nullptr;
+-            }
+-            slot.recording = true;
+-        }
++        if (!CommandsOf(slot, error)) return nullptr;
+         // Offsets a multiple of sixteen suit every block size uploaded.
+         const VkDeviceSize at = (slot.used + 15) & ~VkDeviceSize(15);
+         slot.wanted = ((slot.wanted + 15) & ~VkDeviceSize(15)) + size;
+@@ -796,14 +821,16 @@ namespace
          return into->mapped + offset;
      }
  
@@ -1995,7 +2389,7 @@ index 218c873..fb12dd4 100644
          RecordCopy(slot.commands[slot.segment], image, buffer, offset);
          g.uploadsBatched++;
          return true;
-@@ -848,11 +860,11 @@ namespace
+@@ -848,11 +875,11 @@ namespace
          image.writtenPages.clear();
      }
  
@@ -2009,7 +2403,7 @@ index 218c873..fb12dd4 100644
  
          StagingBuffer staging;
          if (!MakeStaging(staging, size)) return Fail("no staging buffer", error);
-@@ -1282,6 +1294,7 @@ namespace
+@@ -1282,6 +1309,7 @@ namespace
          const uint64_t signature = SignatureOf(base, bytes);
          g.signNanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                      std::chrono::steady_clock::now() - started).count());
@@ -2017,7 +2411,7 @@ index 218c873..fb12dd4 100644
          return signature;
      }
  
-@@ -1292,7 +1305,7 @@ namespace
+@@ -1292,7 +1320,7 @@ namespace
      uint64_t UploadOne(const gpu::TextureData& data, uint32_t xenosFormat, uint64_t samplerKey,
                         uint32_t swizzle, bool oneDimensional, const char** error,
                         uint64_t signature = 0, size_t sourceBytes = 0, bool linearise = false,
@@ -2026,7 +2420,7 @@ index 218c873..fb12dd4 100644
      {
          if (!g.device) { if (error) *error = "no device"; return vk::textures::kNone; }
  
-@@ -1305,7 +1318,14 @@ namespace
+@@ -1305,7 +1333,14 @@ namespace
  
          gpu::TextureData& decompressed = DecodeScratch();
          const gpu::TextureData* pData = &data;
@@ -2042,7 +2436,7 @@ index 218c873..fb12dd4 100644
          {
              // RGBA8 whatever the title's format is, and linearised only where
              // the title's own bytes would have been: where its format has an
-@@ -1371,7 +1391,7 @@ namespace
+@@ -1371,7 +1406,7 @@ namespace
          image.bytesPerBlock = pData->bytesPerBlock;
          image.blockWidth = pData->expanded ? 1 : info.blockWidth;
          image.blockHeight = pData->expanded ? 1 : info.blockHeight;
@@ -2051,7 +2445,7 @@ index 218c873..fb12dd4 100644
          image.levels = pData->levels;
  
          // The sampler and the id before the image: once its upload is
-@@ -1391,7 +1411,7 @@ namespace
+@@ -1391,7 +1426,7 @@ namespace
              return vk::textures::kNone;
          }
          if (!MakeImage(image, error) ||
@@ -2060,24 +2454,36 @@ index 218c873..fb12dd4 100644
          {
              DestroyImage(image);
              g.freeIds.push_back(id);
-@@ -1407,6 +1427,8 @@ namespace
+@@ -1407,6 +1442,9 @@ namespace
      // The threads that read textures again at a segment's end, joined before
      // the device goes (PrepareAll).
      void StopReaders();
 +    void StopHelpers();
++    void StopSharp();
 +    void FinishFresh();
  
      // The one set every draw samples through (bindings.h).
      bool MakeBindlessSet()
-@@ -1533,6 +1555,7 @@ void vk::textures::Shutdown()
+@@ -1533,7 +1571,9 @@ void vk::textures::Shutdown()
  {
      if (!g.device) return;
      StopReaders();
 +    StopHelpers();
      vkDeviceWaitIdle(g.device);
++    StopSharp();
      if (g.spanLooks)
          LOGI("textures: the images' spans were checked at %llu walks: %llu found out of date",
-@@ -1795,9 +1818,14 @@ namespace
+              (unsigned long long)g.spanLooks, (unsigned long long)g.staleSpans);
+@@ -1686,7 +1726,7 @@ namespace
+     bool ReadInParts(const Image& image)
+     {
+         return image.sourceBytes >= kPartsLeast && !image.mipBytes && image.levels.size() == 1 &&
+-               !image.skin && image.blockWidth == 1 && image.blockHeight == 1 &&
++               !image.skin && !image.sharp && image.blockWidth == 1 && image.blockHeight == 1 &&
+                !DecodeInSoftware(image.xenosFormat);
+     }
+ 
+@@ -1795,9 +1835,14 @@ namespace
      // texture, not the padded source extent: the padding of a small texture is
      // legitimately untouched. An image that becomes empty is queued to be read
      // again at the end of its segment.
@@ -2093,7 +2499,112 @@ index 218c873..fb12dd4 100644
          if (empty <= 25) { image.fromAnEmptyBlock = false; return; }
          if (empty <= 60) return;
          if (!image.fromAnEmptyBlock && g.emptyThisSegment.size() < 64)
-@@ -2216,6 +2244,153 @@ namespace
+@@ -1860,6 +1905,66 @@ namespace
+         image.orphaned = true;
+     }
+ 
++    // The pack's pictures (gpu/hd_pack.h). A texture is drawn as the title has it from its first draw on. When its bytes have been
++    // read their key is looked up -- on the thread that read them -- and an image with a picture waiting is put on `wanted`. HdFrame,
++    // once a frame, gives the first of those upload memory; the loader reads the file into it; and the frame that finds it read
++    // makes the sharp image and gives it the first one's names. The drawing thread opens and copies nothing.
++    struct Sharp
++    {
++        enum State : uint32_t { Asked, Read, Failed };
++        struct Job
++        {
++            const gpu::hd::Picture* picture = nullptr;
++            uint64_t id = 0;
++            Image image;                         // made by the loader, from what the consumer wrote of it
++            VkDeviceSize offset = 0, end = 0;    // in `ring`; `end` counts what was skipped to get there
++            std::atomic<uint32_t> state{ Asked };
++            bool placed = false;                 // the consumer is done with it
++            UploadSlot* slot = nullptr;          // whose copy reads it, until that slot's next turn
++            uint64_t turn = 0;
++        };
++        std::deque<std::pair<uint64_t, const gpu::hd::Picture*>> wanted;
++        std::deque<std::unique_ptr<Job>> jobs;   // in the ring's order
++        size_t next = 0;                         // of `jobs`, the first not placed
++        StagingBuffer ring;
++        VkDeviceSize head = 0, held = 0;
++        std::unordered_multimap<uint64_t, uint64_t> made;   // picture's key -> image
++        uint64_t liveBytes = 0;
++        bool shown = false, refused = false;
++        uint64_t placedCount = 0, placedBytes = 0, moved = 0, dropped = 0, full = 0, slowest = 0;
++        // The loader's.
++        std::mutex lock;
++        std::condition_variable work;
++        std::deque<Job*> asked;
++        std::thread thread;
++        bool stopping = false;
++    };
++    Sharp sharp;
++
++    // A plain 2D texture of a format the pack holds, read by the device as it is.
++    bool SharpCould(const gpu::TextureFetch& fetch)
++    {
++        const uint32_t format = fetch.Format();
++        return (format == 18 || format == 19 || format == 20 || format == 49 || format == 59) && fetch.Dimension() == gpu::TextureDimension::D2OrStacked &&
++               !fetch.Stacked() && gpu::hd::Have() && !DecodeInSoftware(format);
++    }
++
++    // On any thread.
++    const gpu::hd::Picture* SharpFor(const gpu::TextureData& data, uint32_t format)
++    {
++        if (!data.ok || data.layers != 1 || data.volume) return nullptr;
++        const gpu::hd::Picture* picture = gpu::hd::Find(gpu::replace::KeyOf(data, format));
++        return picture && picture->format == format ? picture : nullptr;
++    }
++
++    void WantSharp(uint64_t id, const gpu::hd::Picture* picture)
++    {
++        Image& image = g.images[size_t(id - 1)];
++        if (image.sharp == picture) return;
++        image.sharp = picture;
++        if (picture && gpu::hd::Shown()) sharp.wanted.emplace_back(id, picture);
++    }
++
+     // A texture read again as its memory holds it now, through the fetch
+     // constant it was uploaded from, in two halves. Prepare is the half that
+     // is arithmetic on guest memory -- the signature, the read and its byte
+@@ -1883,6 +1988,8 @@ namespace
+             bytesPerBlock = from.bytesPerBlock;
+             decode = DecodeInSoftware(from.xenosFormat);
+             skin = wanted = from.skin;
++            isSharp = from.isSharp;
++            if (isSharp) decode = false;
+         }
+ 
+         uint64_t id;
+@@ -1909,6 +2016,8 @@ namespace
+         // Prepare read asks for; zero is the title's own bytes. The same
+         // unless Prepare read something that says otherwise.
+         uint64_t skin = 0, wanted = 0;
++        bool isSharp = false;
++        const gpu::hd::Picture* sharp = nullptr;   // the pack's picture for what was read
+ 
+         // What Prepare leaves.
+         gpu::TextureData data;                         // as read
+@@ -2007,7 +2116,10 @@ namespace
+         if (job.measure || job.refill)
+             job.empty = EmptyPercent(job.data.bytes.data(), job.data.bytes.size());
+         if (job.refill && job.empty > 25) return;
+-        if (gpu::replace::On())
++        if (SharpCould(job.fetch)) job.sharp = SharpFor(job.data, job.xenosFormat);
++        if (job.isSharp) job.wanted = job.sharp && job.sharp->key == job.skin ? job.skin : 0;
++        else if (uint64_t own = 0; ray_gun::Picture(job.data, job.fetch, own)) job.wanted = own;
++        else if (gpu::replace::On())
+         {
+             const uint64_t key = gpu::replace::KeyOf(job.data, job.xenosFormat);
+             gpu::replace::Dump(key, job.data, job.fetch);
+@@ -2067,6 +2179,7 @@ namespace
+     bool Restage(const Reread& job)
+     {
+         if (!job.boxes.empty()) return StageBoxes(job);
++        if (!job.isSharp && job.data.ok) WantSharp(job.id, job.sharp);
+         // Still the replacement it holds: nothing of what was read is shown.
+         if (job.skin && job.wanted == job.skin) return job.data.ok;
+         const bool staged = !job.skin && Stage(job);
+@@ -2216,6 +2329,156 @@ namespace
          flush();
      }
  
@@ -2112,6 +2623,7 @@ index 218c873..fb12dd4 100644
 +        bool sign = false, ok = false;
 +        uint64_t signature = 0;
 +        uint8_t empty = 0;
++        const gpu::hd::Picture* sharp = nullptr;
 +    };
 +    struct Helpers
 +    {
@@ -2142,6 +2654,7 @@ index 218c873..fb12dd4 100644
 +        {
 +            std::memcpy(job.into, data.bytes.data(), job.bytes);
 +            job.empty = EmptyPercent(data.bytes.data(), data.bytes.size());
++            if (SharpCould(job.fetch)) job.sharp = SharpFor(data, job.fetch.Format());
 +        }
 +        else std::memset(job.into, 0, job.bytes);
 +        if (job.sign) job.signature = SignRanges(job.base, job.baseBytes, job.mips, job.mipBytes);
@@ -2206,6 +2719,7 @@ index 218c873..fb12dd4 100644
 +            }
 +            if (job.sign) image.signature = job.signature;
 +            if (job.ok) NoteEmptiness(image, job.empty);
++            if (job.ok) WantSharp(job.id, job.sharp);
 +        }
 +    }
 +
@@ -2247,7 +2761,7 @@ index 218c873..fb12dd4 100644
      // The fetch constant is unchanged when only the bytes are, so the cache would
      // otherwise hand back the upload taken the first time the texture was bound.
      void RefreshIfChanged(uint64_t id)
-@@ -2260,12 +2435,34 @@ namespace
+@@ -2260,12 +2523,34 @@ namespace
          }
          // Watched, and written since: due now, whatever the schedule says.
          if (!image->watchStamp && g.frame - image->checkedFrame < image->signPeriod) return;
@@ -2282,7 +2796,7 @@ index 218c873..fb12dd4 100644
          const uint64_t now = SignImage(*image, true);
          if (now == image->signature)
          {
-@@ -2307,6 +2504,7 @@ namespace
+@@ -2307,6 +2592,7 @@ namespace
          PrepareAll(&job, 1);
          if (!Restage(job)) return;
          image->signature = now;
@@ -2290,7 +2804,7 @@ index 218c873..fb12dd4 100644
          g.refreshed++;
          NoteEmptiness(*image, job.data, job.empty);
      }
-@@ -2334,6 +2532,8 @@ void vk::textures::SetBudget(uint64_t bytes)
+@@ -2334,6 +2620,8 @@ void vk::textures::SetBudget(uint64_t bytes)
      g.budget = std::max(bytes, floor);
  }
  
@@ -2299,7 +2813,20 @@ index 218c873..fb12dd4 100644
  void vk::textures::MemoryWritten(uint32_t physicalAddress, uint32_t size)
  {
      g.epoch++;
-@@ -2499,6 +2699,7 @@ namespace
+@@ -2381,6 +2669,12 @@ namespace
+     {
+         Image& image = g.images[size_t(id - 1)];
+         Unname(id, image);
++        if (image.isSharp)
++        {
++            sharp.liveBytes -= image.bytes;
++            const auto [from, to] = sharp.made.equal_range(image.skin);
++            for (auto at = from; at != to; ++at) if (at->second == id) { sharp.made.erase(at); break; }
++        }
+         g.liveBytes -= image.bytes;
+         g.doomed.push_back(std::move(image));
+         image = Image{};
+@@ -2499,6 +2793,7 @@ namespace
  
  void vk::textures::NewFrame()
  {
@@ -2307,7 +2834,15 @@ index 218c873..fb12dd4 100644
      // The frame ending is the one after the late reads of the frame before:
      // bound in it, or not.
      size_t kept = 0;
-@@ -2663,10 +2864,9 @@ namespace
+@@ -2563,6 +2858,7 @@ void vk::textures::BeginUploads(uint32_t index)
+         }
+     }
+     vkResetCommandPool(g.device, slot.pool, 0);
++    slot.turn++;
+     slot.recording = false;
+     slot.segment = 0;
+     slot.used = slot.wanted = 0;
+@@ -2663,26 +2959,28 @@ namespace
          static const bool on =
              !env::Text("MW2_TEXTURE_SAME_BYTES") || env::Flag("MW2_TEXTURE_SAME_BYTES");
          if (!on || !base || !extents.baseBytes) return 0;
@@ -2321,8 +2856,9 @@ index 218c873..fb12dd4 100644
              Image& image = g.images[size_t(id - 1)];
              // The ranges a read of this fetch constant would take: the
              // image's, for one of the same shape.
-@@ -2674,15 +2874,18 @@ namespace
-             if (!image.image || image.borrowed || image.orphaned || image.pinned || image.skin ||
+             const size_t mipBytes = mips && image.levels.size() > 1 ? extents.mipBytes : 0;
+-            if (!image.image || image.borrowed || image.orphaned || image.pinned || image.skin ||
++            if (!image.image || image.borrowed || image.orphaned || image.pinned || (image.skin && !image.isSharp) ||
                  image.restageDue || image.takenFrame == g.frame ||
                  image.sourceBytes != extents.baseBytes || image.mipBytes != mipBytes)
 -                continue;
@@ -2343,7 +2879,7 @@ index 218c873..fb12dd4 100644
              image.names.assign(1, key);
              image.content = content;
              image.address = extents.baseAddress;
-@@ -2704,6 +2907,13 @@ namespace
+@@ -2704,6 +3002,13 @@ namespace
              g.sameBytes++;
              g.sameBytesSize += image.bytes;
              return g.byFetch[key] = id | (uint64_t(sampler) << kSamplerShift);
@@ -2357,7 +2893,28 @@ index 218c873..fb12dd4 100644
          }
          return 0;
      }
-@@ -2761,9 +2971,26 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2727,7 +3032,7 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+     {
+         const uint64_t named = recent.id;
+         Rebind(named);
+-        return named;
++        if (const Image* image = Find(named); !image || !image->isSharp || !image->orphaned) return named;
+     }
+ 
+     // The same texture under another sampler state: the image is held already.
+@@ -2746,8 +3051,9 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+         // takes this name from it with the others.
+         const uint64_t named = g.byFetch[key] =
+             held->second | (uint64_t(sampler) << kSamplerShift);
+-        RefreshIfChanged(held->second);
+-        return named;
++        const uint64_t heldAs = held->second;
++        RefreshIfChanged(heldAs);
++        if (const Image* now = Find(heldAs); !now || !now->isSharp || !now->orphaned) return named;
+     }
+ 
+     stutters::Timed timed(stutters::kNewTextures);
+@@ -2761,9 +3067,26 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
      const uint64_t watchStamp = TrackSource(extents.baseAddress, base ? extents.baseBytes : 0,
                                              extents.mipAddress, mips ? extents.mipBytes : 0);
      Signed sign;
@@ -2378,7 +2935,7 @@ index 218c873..fb12dd4 100644
 +    // Small ones are read quicker than handed over.
 +    constexpr size_t kLeast = 4096;
 +    const bool fonts = buttons::Maybe(fetch.Width(), fetch.Height()) && buttons::PlayStation();
-+    bool late = !fonts && HelperThreads() && g.open && !gpu::replace::On() && fetch.Format() != 58 && !DecodeInSoftware(fetch.Format()) &&
++    bool late = !fonts && !(fetch.d[5] & ray_gun::kMark) && HelperThreads() && g.open && !gpu::replace::On() && fetch.Format() != 58 && !DecodeInSoftware(fetch.Format()) &&
 +                !PublishedMoviePlane(extents.baseAddress) && !FlashHunt() && !MarkEmpty();
 +    gpu::TextureData data = gpu::ReadTexture(fetch, base, mips, late);
 +    if (late && data.ok && data.planned < kLeast) { late = false; data = gpu::ReadTexture(fetch, base, mips); }
@@ -2387,10 +2944,12 @@ index 218c873..fb12dd4 100644
      if (!data.ok)
      {
          Fail(data.error ? data.error : "unreadable", error);
-@@ -2783,22 +3010,25 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2783,22 +3106,27 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
          replacement = gpu::replace::Load(skin, data, fetch, SampledAsGamma(fetch), &frame);
          if (!replacement) skin = 0;
      }
++    if (!replacement)
++        if (uint64_t own = 0; (replacement = ray_gun::Picture(data, fetch, own))) skin = own;
 +    if (fonts && !replacement)
 +        if ((replacement = buttons::Fonts(data, fetch, SampledAsGamma(fetch)))) skin = gpu::replace::KeyOf(data, fetch.Format());
  
@@ -2418,24 +2977,27 @@ index 218c873..fb12dd4 100644
      if (id == kNone && replacement)
      {
          // Too large for the device, or no memory for it: the title's own
-@@ -2829,8 +3059,14 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2829,8 +3157,18 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
          uploaded->skin = skin;
          uploaded->frame = frame;
          if (skin) gpu::replace::Applied();
 -        NoteEmptiness(*uploaded, data, EmptyPercent(data.bytes.data(), data.bytes.size()));
--    }
 +        uploaded->hint = HintOf(base, baseBytes);
 +        if (late)
 +            HandOver({ .id = id, .fetch = fetch, .base = base, .mips = mips, .baseBytes = baseBytes, .mipBytes = mipBytes,
 +                       .bytes = data.planned, .into = into, .sign = !isSigned });
-+        else NoteEmptiness(*uploaded, data, EmptyPercent(data.bytes.data(), data.bytes.size()));
-+    }
++        else
++        {
++            NoteEmptiness(*uploaded, data, EmptyPercent(data.bytes.data(), data.bytes.size()));
++            if (!skin && SharpCould(fetch)) WantSharp(id, SharpFor(data, fetch.Format()));
++        }
+     }
 +    gpu::Reuse(data);
 +    lap(3);
      // A failure is cached too: the same six dwords fail the same way, and a
      // texture bound every frame would otherwise fail thousands of times.
      g.byFetch[key] = named;
-@@ -2876,6 +3112,7 @@ namespace
+@@ -2876,6 +3214,7 @@ namespace
                  g.signNanos += job.signNanos;
                  if (job.signature == image.signature || !Restage(job)) return;
                  image.signature = job.signature;
@@ -2443,7 +3005,7 @@ index 218c873..fb12dd4 100644
                  if (job.measure)
                  {
                      // Counted as the bind's read would have been.
-@@ -2906,6 +3143,7 @@ namespace
+@@ -2906,6 +3245,7 @@ namespace
                      if (!Restage(job)) return;
                      if constexpr (diag::kOn) g.lateRestages.push_back(job.id);
                      image.signature = job.signature;
@@ -2451,7 +3013,7 @@ index 218c873..fb12dd4 100644
                      image.fromAnEmptyBlock = false;
                      g.refilledBeforeSubmit++;
                      return;
-@@ -2972,6 +3210,7 @@ void* vk::textures::EndSegment()
+@@ -2972,6 +3312,7 @@ void* vk::textures::EndSegment()
      {
          stutters::Timed timed(stutters::kRefreshedTextures);
          report::Timed spent(report::kTextures);
@@ -2459,7 +3021,7 @@ index 218c873..fb12dd4 100644
          RefreshRewritten();
          RefreshEmpty();
      }
-@@ -3076,6 +3315,7 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
+@@ -3076,6 +3417,7 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
  {
      Image* image = Find(id);
      if (!image) return Fail("no such texture", error);
@@ -2467,7 +3029,7 @@ index 218c873..fb12dd4 100644
      // An adopted entry only borrows a view; there is no image here to copy from.
      if (!image->image) return Fail("the texture is borrowed", error);
  
-@@ -3184,6 +3424,8 @@ namespace
+@@ -3184,6 +3526,8 @@ namespace
  #ifdef MW2_ANDROID
          const std::string& cache = android::GetPaths().cache;
          return cache.empty() ? std::string() : cache + "/" + name;
@@ -2476,7 +3038,7 @@ index 218c873..fb12dd4 100644
  #else
          return name;
  #endif
-@@ -3307,6 +3549,7 @@ namespace
+@@ -3307,6 +3651,7 @@ namespace
      void CloseAheadWindow()
      {
          Ahead& a = g_ahead;
@@ -2484,7 +3046,7 @@ index 218c873..fb12dd4 100644
          if (!gpu::watch::Enabled()) return;
          if (!a.read) ReadAheadList();
          std::vector<ahead::Entry> fresh;
-@@ -3345,8 +3588,9 @@ namespace
+@@ -3345,8 +3690,9 @@ namespace
          a.list = ahead::Merge(fresh, a.list);
          a.due.assign(a.list.size(), 0);
          a.next = 0;
@@ -2496,7 +3058,7 @@ index 218c873..fb12dd4 100644
               (unsigned long long)textures, (unsigned long long)(bytes >> 20), fresh.size(), a.list.size());
          if (!fresh.empty()) KeepAheadList(a.list);
      }
-@@ -3359,21 +3603,38 @@ void vk::textures::FrameDrew(bool world)
+@@ -3359,21 +3705,317 @@ void vk::textures::FrameDrew(bool world)
      {
      case ahead::Course::Step::Open: OpenAheadWindow(); break;
      case ahead::Course::Step::Close: CloseAheadWindow(); break;
@@ -2509,12 +3071,291 @@ index 218c873..fb12dd4 100644
 +            if (const uint64_t in = g.frame - g_ahead.windowFrom; in == 1200 || (in && in % 3600 == 0)) CloseAheadWindow();
 +#endif
 +        break;
++    }
++}
++
++namespace
++{
++    void RunSharp()
++    {
++        crash::RegisterThread("HD textures");
++        platform::SetThreadAffinity(platform::ThreadAffinityRole::WorkerCore);
++        for (;;)
++        {
++            Sharp::Job* job = nullptr;
++            {
++                std::unique_lock lock(sharp.lock);
++                sharp.work.wait(lock, [] { return sharp.stopping || !sharp.asked.empty(); });
++                if (sharp.stopping) return;
++                job = sharp.asked.front();
++                sharp.asked.pop_front();
++            }
++            // The image as well: making one, and a block of memory for it now and then, is milliseconds the drawing thread would wait.
++            const bool ok = gpu::hd::Read(*job->picture, sharp.ring.mapped + job->offset) && MakeImage(job->image, nullptr);
++            job->state.store(ok ? Sharp::Read : Sharp::Failed, std::memory_order_release);
++        }
++    }
++
++    void StopSharp()
++    {
++        { std::lock_guard lock(sharp.lock); sharp.stopping = true; sharp.asked.clear(); }
++        sharp.work.notify_all();
++        if (sharp.thread.joinable()) sharp.thread.join();
++        sharp.stopping = false;
++        for (auto& job : sharp.jobs) DestroyImage(job->image);
++        FreeStaging(sharp.ring);
++        sharp.jobs.clear();
++        sharp.wanted.clear();
++        sharp.made.clear();
++        sharp.next = 0;
++        sharp.head = sharp.held = sharp.liveBytes = 0;
++    }
++
++    // Image `to`, a sharp one, becomes the image of all that names `from`, which is left to the draws that have it.
++    void GiveNames(uint64_t from, uint64_t to)
++    {
++        const Image old = g.images[size_t(from - 1)];
++        Orphan(from);
++        Image& image = g.images[size_t(to - 1)];
++        image.orphaned = false;
++        image.names = old.names;
++        image.content = old.content;
++        image.minLevel = 0;
++        image.address = old.address;
++        image.mipAddress = old.mipAddress;
++        image.sourceBytes = old.sourceBytes;
++        image.mipBytes = old.mipBytes;
++        image.signature = old.signature;
++        image.hint = old.hint;
++        image.watchStamp = old.watchStamp;
++        image.checkedFrame = old.checkedFrame;
++        image.signPeriod = old.signPeriod;
++        image.rewritten = old.rewritten;
++        image.restageDue = false;
++        image.lastBound = old.lastBound;
++        image.boundSegment = old.boundSegment;
++        std::memcpy(image.fetchWords, old.fetchWords, sizeof image.fetchWords);
++        NoteSpan(to);
++        g.byContent[old.content] = to;
++        if (old.sourceBytes) g.byShape.emplace(ShapeOf(old.content), to);
++        for (const auto& name : old.names)
++        {
++            gpu::TextureFetch fetch;
++            std::memcpy(fetch.d, name.data(), sizeof fetch.d);
++            g.byFetch[name] = to | uint64_t(SamplerIndexFor(SamplerKey(fetch, 0))) << kSamplerShift;
++        }
++        g.epoch++;
++    }
++
++    // What the sharp image is to be, for the loader to make.
++    void DescribeSharp(Sharp::Job& job)
++    {
++        const gpu::hd::Picture& p = *job.picture;
++        const Image& old = g.images[size_t(job.id - 1)];
++        Image& image = job.image;
++        image.swizzle = old.swizzle;
++        image.format = old.format;
++        image.xenosFormat = old.xenosFormat;
++        image.blockWidth = old.blockWidth;
++        image.blockHeight = old.blockHeight;
++        image.bytesPerBlock = old.bytesPerBlock;
++        image.width = p.width;
++        image.height = p.height;
++        image.blocksWide = (p.width + 3) / 4;
++        image.blocksHigh = (p.height + 3) / 4;
++        image.bytes = p.bytes;
++        image.skin = p.key;
++        image.sharp = &p;
++        image.isSharp = true;
++        image.staged = 1;
++        size_t at = 0;
++        for (uint32_t l = 0; l < p.levels; l++)
++        {
++            gpu::TextureData::Level level;
++            level.width = std::max(p.width >> l, 1u);
++            level.height = std::max(p.height >> l, 1u);
++            level.blocksWide = (level.width + 3) / 4;
++            level.blocksHigh = (level.height + 3) / 4;
++            level.offset = at;
++            level.size = size_t(level.blocksWide) * level.blocksHigh * image.bytesPerBlock;
++            at += level.size;
++            image.levels.push_back(level);
++        }
++    }
++
++    // Its copy recorded at the head of the frame's uploads, and its names given.
++    bool PlaceSharp(Sharp::Job& job)
++    {
++        const Image& old = g.images[size_t(job.id - 1)];
++        Image& image = job.image;
++        if (!image.view || image.format != old.format || image.swizzle != old.swizzle) return false;
++        gpu::TextureFetch fetch;
++        std::memcpy(fetch.d, old.fetchWords, sizeof fetch.d);
++        const State::Sampler sampler = SamplerFor(SamplerKey(fetch, 0));
++        image.sampler = sampler.sampler;
++        image.samplerSlot = sampler.slot;
++        const VkCommandBuffer cmd = image.sampler ? CommandsOf(*g.open, nullptr) : VK_NULL_HANDLE;
++        const uint64_t id = cmd ? NewSlot() : 0;
++        if (!id) return false;
++        RecordCopy(cmd, image, sharp.ring.buffer, job.offset);
++        job.slot = g.open;
++        job.turn = g.open->turn;
++        const uint64_t key = job.picture->key, bytes = image.bytes;
++        Store(id, image);
++        image = Image{};
++        sharp.liveBytes += bytes;
++        sharp.made.emplace(key, id);
++        GiveNames(job.id, id);
++        return true;
++    }
++
++    // Still an image that is drawn with the title's own bytes and wants this picture.
++    bool StillWants(uint64_t id, const gpu::hd::Picture* picture)
++    {
++        const Image* image = Find(id);
++        return image && image->image && !image->orphaned && !image->isSharp && image->sharp == picture && !image->names.empty();
++    }
++
++    // Once a frame, with the frame's uploads open and nothing drawn. MW2_HD_FRAME_MB=<n>: how much is put in place in one frame of
++    // play (4), MW2_HD_RING_MB the upload memory (64), MW2_HD_MOST_MB what the pictures in use may come to (1400).
++    void HdFrame(bool loading)
++    {
++        if (!gpu::hd::Have() || !g.open || sharp.refused) return;
++        const auto started = std::chrono::steady_clock::now();
++        // MW2_HD_SWITCH=<n> (diagnostics): turned by itself every n frames.
++        static const uint64_t turns = env::Number("MW2_HD_SWITCH");
++        if (turns && g.frame % turns == 0) gpu::hd::Show(!gpu::hd::Shown());
++        // Turned on or off on the graphics page.
++        if (const bool shown = gpu::hd::Shown(); shown != sharp.shown)
++        {
++            sharp.shown = shown;
++            sharp.wanted.clear();
++            for (size_t i = 0; i < g.images.size(); i++)
++            {
++                Image& image = g.images[i];
++                if (!image.image || image.orphaned || !image.sharp) continue;
++                if (!shown && image.isSharp) Orphan(uint64_t(i + 1));
++                else if (shown && !image.isSharp) sharp.wanted.emplace_back(uint64_t(i + 1), image.sharp);
++            }
++        }
++        // Upload memory whose copies have run.
++        while (!sharp.jobs.empty())
++        {
++            Sharp::Job& job = *sharp.jobs.front();
++            if (!job.placed || (job.slot && job.slot->turn == job.turn)) break;
++            sharp.held -= job.end;
++            sharp.jobs.pop_front();
++            sharp.next--;
++        }
++
++        static const uint64_t frameBytes = std::max<uint64_t>(env::Text("MW2_HD_FRAME_MB") ? env::Number("MW2_HD_FRAME_MB") : 4, 1) << 20;
++        static const uint64_t ringBytes = std::max<uint64_t>(env::Text("MW2_HD_RING_MB") ? env::Number("MW2_HD_RING_MB") : 64, 16) << 20;
++        static const uint64_t mostBytes = (env::Text("MW2_HD_MOST_MB") ? env::Number("MW2_HD_MOST_MB") : 1400) << 20;
++        const uint64_t most = std::min(mostBytes, g.budget / 4 * 3);
++        const auto longest = loading ? std::chrono::microseconds(4000) : std::chrono::microseconds(500);
++        const uint64_t bytesNow = loading ? ringBytes / 3 : frameBytes;
++        const auto spent = [&] { return std::chrono::steady_clock::now() - started; };
++
++        // With the first frame, on a menu: making it takes milliseconds.
++        if (!sharp.ring.buffer)
++        {
++            if (!MakeStaging(sharp.ring, ringBytes))
++            {
++                LOGW("HD textures: no upload memory; the title's own are shown");
++                sharp.refused = true;
++                return;
++            }
++            sharp.thread = std::thread(RunSharp);
++        }
++
++        uint64_t placed = 0;
++        while (sharp.next < sharp.jobs.size() && placed < bytesNow && spent() < longest)
++        {
++            Sharp::Job& job = *sharp.jobs[sharp.next];
++            const uint32_t state = job.state.load(std::memory_order_acquire);
++            if (state == Sharp::Asked || (placed && placed + job.picture->bytes > bytesNow)) break;
++            if (state == Sharp::Read && gpu::hd::Shown() && StillWants(job.id, job.picture) && PlaceSharp(job))
++            {
++                placed += job.picture->bytes;
++                sharp.placedCount++;
++                sharp.placedBytes += job.picture->bytes;
++            }
++            else
++            {
++                sharp.dropped++;
++                if (job.image.image) g.doomed.push_back(std::exchange(job.image, Image{}));
++            }
++            job.placed = true;
++            sharp.next++;
++        }
++
++        // The next ones asked for.
++        while (!sharp.wanted.empty() && spent() < longest)
++        {
++            const auto [id, picture] = sharp.wanted.front();
++            if (!StillWants(id, picture)) { sharp.wanted.pop_front(); continue; }
++            // Held already for memory nothing draws from any more: a streamed texture that moved, or came in its next step.
++            uint64_t held = 0;
++            const Image& wants = g.images[size_t(id - 1)];
++            const auto [from, to] = sharp.made.equal_range(picture->key);
++            for (auto at = from; at != to && !held; ++at)
++            {
++                const Image& image = g.images[size_t(at->second - 1)];
++                if ((image.orphaned || image.lastBound + 2 < g.frame) && image.format == wants.format && image.swizzle == wants.swizzle) held = at->second;
++            }
++            if (held)
++            {
++                Unname(held, g.images[size_t(held - 1)]);
++                GiveNames(id, held);
++                sharp.moved++;
++                sharp.wanted.pop_front();
++                continue;
++            }
++            const VkDeviceSize size = (VkDeviceSize(picture->bytes) + 255) & ~VkDeviceSize(255);
++            if (size > ringBytes / 2 || picture->width > g.maxDimension || picture->height > g.maxDimension) { sharp.wanted.pop_front(); sharp.dropped++; continue; }
++            if (sharp.liveBytes + sharp.held + size > most)
++            {
++                // The ones not drawn for longest go; until there is room the rest stay as the title has them.
++                sharp.full++;
++                if (g.frame % 60) break;
++                uint64_t oldest = 0;
++                for (const auto& [key, at] : sharp.made)
++                    if (Idle(g.images[size_t(at - 1)]) && (!oldest || g.images[size_t(at - 1)].lastBound < g.images[size_t(oldest - 1)].lastBound)) oldest = at;
++                if (!oldest) break;
++                Release(oldest);
++                continue;
++            }
++            const VkDeviceSize skip = sharp.head + size > ringBytes ? ringBytes - sharp.head : 0;
++            if (sharp.held + skip + size > ringBytes) break;
++            auto job = std::make_unique<Sharp::Job>();
++            job->picture = picture;
++            job->id = id;
++            job->offset = skip ? 0 : sharp.head;
++            job->end = skip + size;
++            DescribeSharp(*job);
++            sharp.head = job->offset + size;
++            sharp.held += job->end;
++            { std::lock_guard lock(sharp.lock); sharp.asked.push_back(job.get()); }
++            sharp.work.notify_one();
++            sharp.jobs.push_back(std::move(job));
++            sharp.wanted.pop_front();
++        }
++        if (!loading && spent() > std::chrono::milliseconds(1))
++            LOGI("HD textures: %llu us in frame %llu, %llu KB put in place", (unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(spent()).count(),
++                 (unsigned long long)g.frame, (unsigned long long)(placed >> 10));
++        if (!loading) sharp.slowest = std::max<uint64_t>(sharp.slowest, uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(spent()).count()));
++        if (g.frame % 1800 == 0)
++            LOGI("HD textures: %zu in use (%llu MB), %zu waiting; %llu put in place, %llu moved, %llu dropped, no room %llu times; most time in a frame %llu us",
++                 sharp.made.size(), (unsigned long long)(sharp.liveBytes >> 20), sharp.wanted.size() + sharp.jobs.size() - sharp.next,
++                 (unsigned long long)sharp.placedCount, (unsigned long long)sharp.moved, (unsigned long long)sharp.dropped,
++                 (unsigned long long)sharp.full, (unsigned long long)std::exchange(sharp.slowest, 0));
      }
  }
  
  void vk::textures::UploadAhead()
  {
      Ahead& a = g_ahead;
++    if (g.device && g.open) HdFrame(AheadOn() && a.course.Loading());
 +#if defined(MW3_PS5)
 +    // In play as well, a little of each frame: what the list holds for later in the level is then there before its first draw,
 +    // where a burst of a hundred new ones lost a refresh.
@@ -2537,7 +3378,7 @@ index 218c873..fb12dd4 100644
      {
          const size_t i = a.next;
          a.next = (a.next + 1) % count;
-@@ -3387,7 +3648,7 @@ void vk::textures::UploadAhead()
+@@ -3387,7 +4029,7 @@ void vk::textures::UploadAhead()
              a.held++;
              continue;
          }
@@ -2546,7 +3387,7 @@ index 218c873..fb12dd4 100644
              (slot.staging.buffer && slot.used * 2 >= slot.staging.size))
              break;
          // Room for what play then brings: the images an upload ahead makes
-@@ -3404,7 +3665,7 @@ void vk::textures::UploadAhead()
+@@ -3404,7 +4046,7 @@ void vk::textures::UploadAhead()
          if (holds == Holds::Never) a.due[i] = kNotAgain;
          if (holds == Holds::Other)
          {
@@ -2555,7 +3396,7 @@ index 218c873..fb12dd4 100644
              a.signedOther++;
          }
          if (holds != Holds::Its) continue;
-@@ -3452,6 +3713,15 @@ void vk::textures::Report()
+@@ -3452,6 +4094,15 @@ void vk::textures::Report()
               " after a load bound, which was kept %llu times",
               (unsigned long long)(a.runUploaded + a.uploaded), (unsigned long long)a.loads,
               (unsigned long long)((a.runBytes + a.bytes) >> 20), (unsigned long long)a.kept);
@@ -2789,7 +3630,7 @@ index 1b332bc..e5de44a 100644
              for (uint32_t at = 0; at < copy.size; at += 2 * kStripe)
                  std::memmove(to + at, from + at, kStripe);
 diff --git a/runtime/kernel/input.cpp b/runtime/kernel/input.cpp
-index 0d74bbe..58353f5 100644
+index 0d74bbe..b841301 100644
 --- a/runtime/kernel/input.cpp
 +++ b/runtime/kernel/input.cpp
 @@ -1,3 +1,6 @@
@@ -2837,7 +3678,7 @@ index 0d74bbe..58353f5 100644
          const bool guided = guide::Input(user, picking ? uint16_t(0) : held) || picking;
 -        const bool taken = signin::Input(user, guided ? uint16_t(0) : held) || guided;
 +#ifdef T_SAFE_AREA_MENU
-+        const bool set = user == 0 && !guided && (graphics_page::Input(held, safe_area::SettingsFrom(base)) | friend_code_page::Input(held, safe_area::OnFriends(base), native_panel::Offered(base) == native_panel::Offer::Play));
++        const bool set = user == 0 && !guided && (graphics_page::Input(held, safe_area::SettingsFrom(base), base) | friend_code_page::Input(held, safe_area::OnFriends(base), native_panel::Offered(base) == native_panel::Offer::Play));
 +#else
 +        const bool set = false;
 +#endif
@@ -3172,6 +4013,79 @@ index 0297066..c52436b 100644
      // With the title's other threads, and not on the fastest core: that one
      // is the ring consumer's alone (gpu.cpp), and the threads started from
      // here take this thread's cores with them.
+diff --git a/runtime/mods.cpp b/runtime/mods.cpp
+index 5371ccd..eb0b494 100644
+--- a/runtime/mods.cpp
++++ b/runtime/mods.cpp
+@@ -25,6 +25,7 @@
+ #ifdef T_Scr_LoadScript
+ 
+ #include "mods.h"
++#include "ray_gun.h"
+ #include "env.h"
+ #include "guest.h"
+ #include "log.h"
+@@ -183,7 +184,8 @@ namespace
+             for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+             {
+                 if (!it->is_regular_file(ec)) continue;
+-                const std::string relative = Lower(Utf8(fs::relative(it->path(), folder, ec)));
++                // By the names alone: fs::relative asks the system for the true path, which a PS5 refuses.
++                const std::string relative = Lower(Utf8(it->path().lexically_relative(folder)));
+                 const auto [at, added] = g_files.try_emplace(relative, ModFile{ it->path(), name });
+                 if (added) count++;
+                 else LOGI("mods: %s/%s is not used: %s, listed first, has that file", name.c_str(), relative.c_str(),
+@@ -197,6 +199,10 @@ namespace
+         if (const std::string_view text = awzombiebots::Script(); !text.empty())
+             g_files.try_emplace(std::string(awzombiebots::kPath) + ".gsc",
+                                 ModFile{ {}, "the port", text, awzombiebots::kGameType });
++#elif defined(MW3_TITLE)
++        // The port's own script for the Ray Gun, unless it is switched off.
++        if (const std::string_view text = ray_gun::Script(); !text.empty())
++            g_files.try_emplace(std::string(ray_gun::kPath) + ".gsc", ModFile{ {}, "the port", text, {} });
+ #endif
+         g_any.store(!g_files.empty(), std::memory_order_release);
+     }
+@@ -686,7 +692,29 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
+ GUEST_HOOK(T_DB_FindXAssetHeader)
+ {
+     if (const uint32_t asset = ServeAsset(ctx, base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
++#ifdef MW3_TITLE
++    if (const uint32_t asset = ray_gun::Text(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
++#endif
++    const uint32_t type = ctx.r3.u32, name = ctx.r4.u32;
++#ifdef MW3_TITLE
++    if (const uint32_t pistol = ray_gun::Pistol(base, type, name))
++    {
++        ctx.r4.u64 = pistol;
++        GUEST_ORIG(T_DB_FindXAssetHeader)(ctx, base);
++        const auto find = [&](uint32_t type, uint32_t name) {
++            PPCContext own = ctx;
++            own.r3.u64 = type; own.r4.u64 = name; own.r5.u64 = 0;
++            GUEST_ORIG(T_DB_FindXAssetHeader)(own, base);
++            return own.r3.u32;
++        };
++        if (const uint32_t gun = ray_gun::Gun(base, ctx.r3.u32, find)) ctx.r3.u64 = gun;
++        return;
++    }
++#endif
+     GUEST_ORIG(T_DB_FindXAssetHeader)(ctx, base);
++#ifdef MW3_TITLE
++    ray_gun::Found(base, type, name, ctx.r3.u32);
++#endif
+ }
+ #else
+ // Advanced Warfare's lookup is hooked in aw_update_language.cpp, which asks here first.
+@@ -708,6 +736,9 @@ GUEST_HOOK(T_DB_IsXAssetDefault)
+         const auto it = g_assets.find(type == kScriptFile ? "s:" + ScriptPath(asked) : "r:" + Lower(asked));
+         if (it != g_assets.end() && it->second.served) { ctx.r3.u64 = 0; return; }
+     }
++#ifdef MW3_TITLE
++    if (ray_gun::Mine(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = 0; return; }
++#endif
+     GUEST_ORIG(T_DB_IsXAssetDefault)(ctx, base);
+ }
+ 
 diff --git a/runtime/mouse_look.cpp b/runtime/mouse_look.cpp
 index 1c281f7..f222be0 100644
 --- a/runtime/mouse_look.cpp
@@ -4056,7 +4970,7 @@ index 028d0ef..6aae915 100644
      inline void TitlePresented() {}
      inline void Finished(uint64_t, bool) {}
 diff --git a/runtime/title.h b/runtime/title.h
-index 0f5dee3..df55ef7 100644
+index 0f5dee3..92c8e20 100644
 --- a/runtime/title.h
 +++ b/runtime/title.h
 @@ -3281,6 +3281,12 @@
@@ -4072,7 +4986,15 @@ index 0f5dee3..df55ef7 100644
  #define T_ENTRY_POINT   0x82459E58u          // the XEX header's ENTRY_POINT
  
  // As the multiplayer's: the handle sub_822A35E0 waits on, reset by
-@@ -3433,6 +3439,9 @@
+@@ -3386,6 +3392,7 @@
+ // scripts are loaded after that call, while the loader is still open.
+ // Scr_LoadLevel runs the map's main() ([83171E38]).
+ #define T_DB_FindXAssetHeader   8217D6D8   // (type, name, allowCreateDefault) -> the asset
++#define T_DB_XModelIndex        8217F1F0   // (model) -> its place in the pool, 292 bytes each; what streams for it is kept by it
+ #define T_DB_IsXAssetDefault    8217D9C0   // (type, name) -> bool
+ #define T_DB_FindXAssetEntry    8217D400   // (type, name) -> the database's entry, 0 when it has none
+ #define T_G_LoadScripts         8221B260
+@@ -3433,6 +3440,9 @@
  // takes back of a turn is owed to the stick until the scene has turned by
  // it (mouse_look.h, OwedStick; mw3#31).
  #define T_AIM_TURN_OWED           1
