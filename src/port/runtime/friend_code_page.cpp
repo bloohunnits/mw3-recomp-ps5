@@ -6,7 +6,9 @@
 #include "native_panel.h"
 #include "online/direct.h"
 #include "online/service.h"
+#include "ray_gun.h"
 #include "toast.h"
+#include "unlock_switch.h"
 
 #include <algorithm>
 #include <atomic>
@@ -56,6 +58,10 @@ namespace
         if (one.here) return { "Online", "Press @ to play with " + name + ".", "It opens a Survival game and invites them.", true };
         if (one.release > 0) return { "Has a newer version", "You need the newer version of MW3 Recomp", "to play with " + name + ".", true };
         if (one.release < 0) return { "Has an older version", "Ask " + name + " to update MW3 Recomp.", "You both need the same version.", true };
+        if (one.gun > 0) return { "Ray Gun: on for them only", name + " has the Ray Gun on. Yours is off.", "Make it the same in PS5 Settings, then restart the game.", true };
+        if (one.gun < 0) return { "Ray Gun: on for you only", "You have the Ray Gun on. It is off for " + name + ".", "Make it the same in PS5 Settings, then restart the game.", true };
+        if (one.unlocked > 0) return { "Everything unlocked: on for them only", name + " has Everything unlocked on. Yours is off.", "Make it the same in PS5 Settings, then restart the game.", true };
+        if (one.unlocked < 0) return { "Everything unlocked: on for you only", "You have Everything unlocked on. It is off for " + name + ".", "Make it the same in PS5 Settings, then restart the game.", true };
         if (reach == direct::Reach::Home || reach == direct::Reach::Off) return { "You are offline", "Your PS5 can't reach the internet from the game.", "Check its connection, then open the game again." };
         if (!one.name.empty()) return { "Not playing", name + " is not in the game right now.", "They connect by themselves when they open it." };
         if (one.found && one.trying > 25)
@@ -232,6 +238,12 @@ static void Together()
         if (!one.id) continue;
         if (one.here && !was[one.id] && !g_open && !g_with && native_panel::InMenus()) Pop(one.name + " is online", "Special Ops, Play with a friend");
         was[one.id] = one.here;
+        // Said once, as soon as it is known: the two would play two different games.
+        static std::map<uint64_t, int> told;
+        const int differs = one.gun ? one.gun : one.unlocked * 2;
+        if (differs && told[one.id] != differs && !g_with && native_panel::InMenus())
+            Pop("You can't play with " + one.name + " yet", differs == 1 ? "Their Ray Gun is on, yours is off" : differs == -1 ? "Your Ray Gun is on, theirs is off" : differs > 0 ? "They have Everything unlocked, you do not" : "You have Everything unlocked, they do not"), told[one.id] = differs;
+        if (one.here) told[one.id] = 0;
     }
     auto* service = online::Get();
     if (!g_with || !service) return;
@@ -430,6 +442,8 @@ void friend_code_page::Open()
 
 bool friend_code_page::Input(uint16_t buttons, bool friends, bool row)
 {
+    static const bool gun = (direct::Rules(ray_gun::On(), unlock::Enabled()), true);
+    (void)gun;
     LookForInvites();
     Together();
     const bool taken = Take(buttons, friends, row);

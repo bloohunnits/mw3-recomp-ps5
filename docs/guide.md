@@ -10,7 +10,9 @@ Three ways in:
 - in the Special Ops menu, choose **PS5 Settings**
 - in a match, pause and press **Triangle**
 
-Rows in amber take effect the next time you open the game. The game remembers your choices.
+The first page has three more behind it: **Survival options**, **Graphics** and **Weapon stats**. The game remembers your choices.
+
+Rows in amber need a restart. When you leave the page, the game asks whether to restart now. Say yes and it closes and opens again by itself.
 
 | Setting | What it does |
 |---|---|
@@ -30,6 +32,45 @@ Rows in amber take effect the next time you open the game. The game remembers yo
 | Black Ops 2 add-on | Shows **Not added** until you add your own Black Ops 2 disc. Then this row becomes **Ray Gun**. [How to add it](#black-ops-2-add-on) |
 | Ray Gun | Only with the add-on. Off unless you turn it on. Puts the Ray Gun in the Survival shop, under Handguns |
 
+**Survival options** can be changed in the middle of a match:
+
+| Setting | What it does |
+|---|---|
+| Time between rounds | 10 seconds to 3 minutes. 30 seconds as in the original. Both players can still press ready |
+| Starting money | $0 to $50,000 |
+| Money earned | 1x to 5x, for kills and finished waves |
+| Time to revive | How long a downed player can be saved. Original: 2 minutes, and less each wave down to 30 seconds |
+| Friendly fire | On or off |
+| Perks held | How many perks each player can have, 4 unless you change it. Once full, no more can be bought |
+| More perks | [Black Ops 2's perks](#more-perks-and-armor) in the airdrop shop |
+| Armor tiers | Body armor of 550 ($5,500) and 1000 points ($12,000) beside the 250 |
+| Gun stats in the shop | Each gun's numbers under its description |
+
+**Weapon stats** shows the damage, fire rate, range and reload of the guns you carry.
+
+With a friend, both of you need the same version and the same add-on. If something differs, the game says what it is.
+If both players pause, the match stands still until one of you goes on.
+
+## More perks and armor
+
+More perks adds Black Ops 2's perks to the airdrop shop, as the game's own are: buy one, and a package with it is dropped. For the original shop, turn off **More perks** and **Armor tiers**.
+
+| Perk | Price | What it does |
+|---|---|---|
+| Deadshot Daiquiri | $1,500 | Aiming goes to the head, and guns kick less |
+| Double Tap | $2,000 | Fire a third faster, and each bullet does double damage |
+| PhD Flopper | $2,000 | Your own blasts and falls do not hurt. Other blasts do half |
+| Electric Cherry | $2,000 | Reloading shocks those near you |
+| Tombstone Soda | $2,000 | Two players: bleed out, and you get up once with all you had |
+| Who's Who | $2,000 | Go down, and get up as a double to revive your own body. Once |
+| Stamin-Up | $2,000 | The game's Extreme Conditioning |
+| Juggernog | $2,500 | Two and a half times the health, once your armor is gone |
+| Speed Cola | $3,000 | The game's Sleight of Hand |
+| Vulture Aid | $3,000 | Enemies you kill may drop ammo or money |
+| Mule Kick | $4,000 | Carry a third gun |
+
+These are made with the game's own parts. Nothing from Black Ops 2 is needed or included.
+
 **If it feels slow**, set Resolution one step lower.
 
 ## Black Ops 2 add-on
@@ -38,8 +79,8 @@ For people who also own Black Ops 2 on Xbox 360. It adds that game's **Ray Gun**
 
 1. Close the game. Copy your Black Ops 2 `.iso` to `/data/mw3/` on the PS5, or to a USB drive. It can lie next to the Modern Warfare 3 one.
 2. Open MW3 Recomp. It finds the disc and makes the Ray Gun from it, before the game starts. A message says when it was added.
-3. Open **PS5 Settings** and turn on **Ray Gun**. Close the game and open it again.
-4. In Survival, buy it in the weapon shop under **Handguns**.
+3. Open **PS5 Settings** and turn on **Ray Gun**. Say yes when the game asks to restart.
+4. In Survival, buy it in the weapon shop under **Handguns** for $22,000.
 
 **Good to know**
 

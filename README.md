@@ -19,6 +19,7 @@ So far this was tested on one PS5. [What was tested](docs/testing.md)
 - **Made for 60 FPS.** Built for the PS5, not run through an emulator.
 - **Survival with a friend.** Choose **Play with a friend**, swap a code once, then one press opens a game and invites them. No PSN, no account, no server to shut down.
 - **Your choice of picture.** Resolution, edge smoothing, sharpening, shadows and aiming blur each have their own setting. Open **PS5 Settings** in the menus, or pause and press Triangle.
+- **More for Survival.** Black Ops 2's perks in the airdrop shop, stronger armor, time between rounds, money, revive time and friendly fire. Each can be changed or turned off. [All options](docs/guide.md#settings)
 - **The Ray Gun in Survival**, if you also own Black Ops 2. [How it works](#black-ops-2-add-on)
 - **PlayStation buttons** in the menus and hints, or the Xbox ones if you prefer.
 - **Plays from your `.iso`.** Nothing to unpack.
@@ -40,7 +41,7 @@ Optional. If you also own **Black Ops 2 for Xbox 360**, you can add it at any ti
 
 1. Put your Black Ops 2 `.iso` in `/data/mw3/` (or on a USB drive), next to the Modern Warfare 3 one.
 2. Open MW3 Recomp. A message says the add-on was added. This happens once, and after that the Black Ops 2 `.iso` can go.
-3. Open **PS5 Settings**, turn on **Ray Gun**, and open the game again. It is in the Survival shop, under Handguns.
+3. Open **PS5 Settings**, turn on **Ray Gun**, and say yes to the restart. It is in the Survival shop, under Handguns, for $22,000.
 
 Nothing from Black Ops 2 is in the download, and without your own disc there is no Ray Gun. Everything else works the same without it. [More about the add-on](docs/guide.md#black-ops-2-add-on)
 

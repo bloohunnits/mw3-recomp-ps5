@@ -2,6 +2,7 @@
 #include <ppc_recomp_shared.h>
 #include "title.h"
 #include "native_panel.h"
+#include "ray_gun_pack.h"
 #include "env.h"
 #include "log.h"
 #include "kernel/kernel.h"
@@ -451,14 +452,17 @@ namespace
         set(bar, -88, y, 325.333f, 17.333f);
         set(shadow, -88, y + 17.333f, 325.333f, 8.667f);
         set(glyph, 213, y, 21.333f, 16.5f);
-        // What the chosen one does, under the list; on two lines if it is long.
+        // What the chosen one does, under the list; on up to three lines.
         const float below = kFirst + float(count) * kStep;
         if (line < kListLines) set(lines + line * kItemSize, -46.5f, below - 1.333f, 283.3f, 3.333f);
-        std::string first = page.about, second;
-        if (first.size() > 46)
-            if (const size_t cut = first.rfind(' ', 46); cut != std::string::npos) { second = first.substr(cut + 1); first.resize(cut); }
-        say(first, -64, below - 1.333f, 276.667f, page.aboutColour, true, false);
-        say(second, -64, below + 15, 276.667f, page.aboutColour, true, false);
+        std::string left = page.about;
+        for (int i = 0; i < 3; i++)
+        {
+            std::string one = left;
+            if (const size_t cut = left.size() > 46 && i < 2 ? left.rfind(' ', 46) : std::string::npos; cut != std::string::npos) { one.resize(cut); left.erase(0, cut + 1); }
+            else left.clear();
+            say(one, -64, below - 1.333f + float(i) * 16.333f, 276.667f, page.aboutColour, true, false);
+        }
         say("Back", 560, 387.5f, 138, 0xFFFFFFFF, true, false);
         say("@PLATFORM_BACK_BUTTON", 702, 386, 24, 0xFFFFFFFF, false);
     }
@@ -575,6 +579,7 @@ bool native_panel::Front(uint8_t* base)
 
 void native_panel::Frame(PPCContext& ctx, uint8_t* base)
 {
+    ray_gun::pack::Keep(base);
     static const bool off = env::Text("MW2_NATIVE_PANEL") && !env::Flag("MW2_NATIVE_PANEL");
     if (off) return;
     // The menus are loaded once at the start and again after each game: looked for every frame, by one look at the count.

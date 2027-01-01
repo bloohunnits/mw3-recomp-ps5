@@ -62,6 +62,9 @@ namespace
     constexpr size_t kLargest = 2048;
     constexpr auto kGone = 20s;          // a friend unheard for this long is away
     constexpr uint64_t kIds = 0xFFFFFFFFFFFFull, kSecrets = (1ull << 43) - 1, kOldSecrets = (1ull << 44) - 1;   // what a new one is, and what one may be
+    std::atomic<int> g_paused{ 0 }, g_hurry{ 0 };   // the bits 8 and 16 of the same byte; Hellos to say at once, as something changed
+    std::atomic<uint32_t> g_options{ 0 };            // the two bytes before it, and the one before those
+    std::atomic<int> g_rules{ 0 };       // 1: known, 2: the Ray Gun, 4: everything unlocked; the last byte of a Hello's name
     constexpr char kLetters[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     constexpr size_t kMostFriends = 64, kMostWaiting = 4096;
 
@@ -173,6 +176,9 @@ namespace
         uint64_t heardNumber = 0;       // the last one heard, fresh or not: said back to them
         Key session{};
         bool up = false;
+        uint32_t options = 0;           // direct.h's, 0 for a version that does not say
+        int paused = 0;
+        int unlocked = 0, gun = 0;      // direct.h's, 0 for a version that does not say
         int release = 0;                // 1: they have a later version of this program, -1: an earlier one; not let in, as the title would not say why it fails
         sockaddr_in now{};
         Clock::time_point heard{}, said{}, answered{};
@@ -409,6 +415,8 @@ namespace
 
         // --- direct.h
 
+        uint32_t OptionsOf(uint64_t id) { std::lock_guard g(lock_); for (const Link& link : links_) if (link.up && link.id == id) return link.options; return 0; }
+        int PausedToo(uint64_t id) { std::lock_guard g(lock_); for (const Link& link : links_) if (link.up && link.id == id) return link.paused; return 0; }
         direct::Reach Reachable() { std::lock_guard g(lock_); return reach_; }
         std::string MyCode() { std::lock_guard g(lock_); return outside_.sin_port ? Write(ntohl(outside_.sin_addr.s_addr), ntohs(outside_.sin_port), secret_) : std::string(); }
         direct::Added Add(std::string_view typed)
@@ -451,6 +459,7 @@ namespace
                     one.found |= std::any_of(link.met.begin(), link.met.end(), [&](const sockaddr_in& at) { return at.sin_addr.s_addr != outside_.sin_addr.s_addr; });
                     one.trying = std::min(one.trying, int(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - link.since).count()));
                     if (Clock::now() - link.heard < 15s && link.release) one.release = link.release;
+                    if (Clock::now() - link.heard < 15s && (link.gun || link.unlocked)) one.gun = link.gun, one.unlocked = link.unlocked;
                 }
                 out.push_back(std::move(one));
             }
@@ -657,7 +666,10 @@ namespace
             Put(p + 4, link.tag, 4);
             Put(p + 8, number_, 8);
             Put(p + 16, link.heardNumber, 8);
-            std::memcpy(p + 24, name_.data(), std::min(name_.size(), kNameSize - 1));
+            std::memcpy(p + 24, name_.data(), std::min(name_.size(), kNameSize - 6));   // an earlier version reads to the first 0
+            Put(p + 24 + kNameSize - 3, g_options.load() & 0xFFFF, 2);
+            p[24 + kNameSize - 5] = uint8_t(g_options.load() >> 16);      // behind the name's end
+            p[24 + kNameSize - 1] = uint8_t(g_rules.load() | g_paused.load());   // the name never has this byte, and earlier versions do not read it
             const Proof proof = online::lobby::Prove(link.key, { { out, kHelloSize - 16 } });
             std::memcpy(out + kHelloSize - 16, proof.data(), 16);
             udp::SendDatagram(own_, out, sizeof out, to);
@@ -695,7 +707,7 @@ namespace
                 link = &links_.back();
             }
             char name[kNameSize]{};
-            std::memcpy(name, p + 24, kNameSize - 1);
+            std::memcpy(name, p + 24, kNameSize - 6);
             for (char& c : name) if (c && (c < 32 || c > 126)) c = '?';
             const bool fresh = back == number_;
             link->heardNumber = number;
@@ -703,7 +715,14 @@ namespace
             const int release = theirs == ourRelease_ ? 0 : theirs > ourRelease_ ? 1 : -1;
             if (fresh && release != link->release) LOGI("online: %s has %s version", name, !release ? "the same" : release > 0 ? "a later" : "an earlier");
             if (fresh) link->release = release;
-            if (fresh && release)
+            const uint8_t said = p[24 + kNameSize - 1];
+            const int ours = g_rules;
+            const auto other = [&](int bit) { return !(said & 1) || !(ours & 1) || (said & bit) == (ours & bit) ? 0 : said & bit ? 1 : -1; };
+            const int gun = other(2), unlocked = other(4);
+            if (fresh && gun != link->gun) LOGI("online: %s has the Ray Gun %s", name, !gun ? "as it is here" : gun > 0 ? "on, and it is off here" : "off, and it is on here");
+            if (fresh && unlocked != link->unlocked) LOGI("online: %s has everything unlocked %s", name, !unlocked ? "as it is here" : unlocked > 0 ? "on, and it is off here" : "off, and it is on here");
+            if (fresh) link->gun = gun, link->unlocked = unlocked, link->options = uint32_t(Take(p + 24 + kNameSize - 3, 2)) | uint32_t(p[24 + kNameSize - 5]) << 16, link->paused = said >> 3 & 3;
+            if (fresh && (release || gun || unlocked))
             {
                 link->up = false;
                 link->id = id;
@@ -835,6 +854,7 @@ namespace
                         for (const sockaddr_in& to : mine_.met)
                             if (std::none_of(links_.begin(), links_.end(), [&](const Link& link) { return link.up && SameAddress(link.now, to); })) SayHello(mine_, to);
                     }
+                    const bool hurry = g_hurry > 0 && g_hurry-- > 0;
                     for (Link& link : links_)
                     {
                         if (link.up && now - link.heard > kGone)
@@ -845,7 +865,7 @@ namespace
                             LOGI("online: %s is away", link.name.c_str());
                         }
                         const auto every = link.up ? 2000ms : now - began < 60s || now - link.answered < 30s ? 1000ms : 5000ms;
-                        if (now - link.said < every) continue;
+                        if (now - link.said < every && !(hurry && link.up)) continue;
                         link.said = now;
                         if (link.up) SayHello(link, link.now);
                         else
@@ -1034,6 +1054,11 @@ namespace
 }
 
 direct::Reach direct::Reachable() { return With(Reach::Off, [](Direct& d) { return d.Reachable(); }); }
+void direct::Options(uint32_t packed) { if (g_options.exchange(packed) != packed) g_hurry = 3; }   // three, as one can be lost
+void direct::Paused(bool paused, bool stopped) { const int now = (paused ? 8 : 0) | (stopped ? 16 : 0); if (g_paused.exchange(now) != now) g_hurry = 3; }
+uint32_t direct::OptionsOf(uint64_t id) { return With(uint32_t(0), [&](Direct& d) { return d.OptionsOf(id); }); }
+int direct::PausedToo(uint64_t id) { return With(0, [&](Direct& d) { return d.PausedToo(id); }); }
+void direct::Rules(bool gun, bool unlocked) { g_rules = 1 | (gun ? 2 : 0) | (unlocked ? 4 : 0); }
 bool direct::IsCode(const std::string& typed) { uint32_t host = 0; uint16_t port = 0; uint64_t secret = 0; return Read(typed, host, port, secret); }
 std::string direct::MyCode() { return With(std::string(), [](Direct& d) { return d.MyCode(); }); }
 direct::Added direct::Add(std::string_view typed) { return With(Added::NotACode, [&](Direct& d) { return d.Add(typed); }); }

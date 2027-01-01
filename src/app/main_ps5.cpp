@@ -34,6 +34,8 @@ __attribute__((visibility("hidden"))) void* __dso_handle = nullptr;
 static int g_log = -1;
 static void Say(const char* s) { if (g_log >= 0) { (void)!write(g_log, s, strlen(s)); (void)!write(g_log, "\n", 1); } }
 [[noreturn]] static void End(const char* why) { Say(why); ps5_log_drain(0); sceSystemServiceLoadExec("exit", nullptr); for (;;) sceKernelUsleep(100000); }
+// The same program from its start, as the setup starts it: for settings that only a start reads.
+extern "C" void mw3_restart() { Say("the player restarts the game"); ps5_log_drain(0); const int no = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr); char l[64]; snprintf(l, sizeof l, "it was not restarted: 0x%08x", no); End(l); }
 extern "C" [[noreturn]] void mw3_exit(int code) { char l[48]; snprintf(l, sizeof l, "the game ended itself, code %d", code); End(l); }
 // Where a thread was when the signal came: its place, then every word of its stack that points into the program (some are stale).
 // The compiler's unwinder cannot cross the console's signal frame, and the code itself cannot be read.

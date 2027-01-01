@@ -29,6 +29,7 @@ namespace ray_gun::pack
     uint32_t At(uint32_t type, std::string_view name);                  // a thing of the pack by its name; 0 when there is none
     uint32_t Hand(uint8_t* base, uint32_t model);                       // a copy of the pistol's model made the gun
     uint32_t World(uint8_t* base, uint32_t model);
+    void Keep(uint8_t* base);                   // its materials in the level's list, once a frame
     void Weapon(uint8_t* base, uint32_t record, uint32_t definition);   // the copied weapon given the gun's moves, sounds, effects, numbers
     bool Faces(uint32_t indices);                                       // whether these are the metal's triangles
 }

@@ -38,8 +38,19 @@ namespace online::direct
         bool found = false;   // not connected, but an address of theirs was found: they are playing, and a router is in the way
         int trying = 0;       // seconds this has been tried for, in this run
         int release = 0;    // 1: they run a later version, -1: an earlier one; they cannot play together
+        int unlocked = 0;   // the same of Everything unlocked
+        int gun = 0;        // 1: they have the Ray Gun and the player does not, -1: the other way round; they cannot play together
     };
     std::vector<Known> Friends();
+    // What both must have alike, as the game keeps its own count of it: the Ray Gun, and whether everything is unlocked (the match opens its shops by the rank). Said in every Hello, and one who has it otherwise is not
+    // let in, as the match would come apart. Known once the game runs.
+    void Rules(bool gun, bool unlocked);
+    // Survival's options (survival_options.h), never 0, and whether the pause menu is open: said in every Hello, and at once when changed.
+    // By who the friend is: 0 while they are not here or run a version that does not say.
+    void Options(uint32_t packed);    // 24 bits
+    uint32_t OptionsOf(uint64_t id);
+    void Paused(bool paused, bool stopped);   // the menu is open; this copy's match stands still
+    int PausedToo(uint64_t id);               // the same of the friend: 1, and 2 more
     void Remove(size_t index);   // of Friends(); they cannot come back without a code
     // The name friends see, kept beside the saves; empty when the player chose none.
     std::string SavedName();

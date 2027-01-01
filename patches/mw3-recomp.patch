@@ -436,7 +436,7 @@ index 8257edd..b72ec72 100644
  {
      exit_fault::Hold({ "an indirect call", "to guest", guestAddress, t_name });
 diff --git a/runtime/first_run_safe_area.cpp b/runtime/first_run_safe_area.cpp
-index ee1a7ee..7898185 100644
+index ee1a7ee..9b04730 100644
 --- a/runtime/first_run_safe_area.cpp
 +++ b/runtime/first_run_safe_area.cpp
 @@ -42,8 +42,18 @@
@@ -458,7 +458,7 @@ index ee1a7ee..7898185 100644
  #include <cstdint>
  
  namespace
-@@ -129,10 +139,185 @@ namespace
+@@ -129,10 +139,193 @@ namespace
      }
  }
  
@@ -570,6 +570,14 @@ index ee1a7ee..7898185 100644
 +    LOGI("menus: catchers %08X, %u open:%s", uint32_t(PPC_LOAD_U32(T_DATA_KeyCatchers)), open, line.c_str());
 +}
 +
++bool safe_area::Paused(uint8_t* base)
++{
++    const uint32_t open = PPC_LOAD_U32(T_DATA_UiContext + T_UI_OPEN_MENUS);
++    for (uint32_t i = 0; i < open && open <= 16; i++)
++        if (SameName(MenuName(base, PPC_LOAD_U32(T_DATA_UiContext + T_UI_MENU_STACK + i * 4)), "pausedmenu")) return true;
++    return false;
++}
++
 +graphics_page::From safe_area::SettingsFrom(uint8_t* base)
 +{
 +    using graphics_page::From;
@@ -645,10 +653,10 @@ index ee1a7ee..7898185 100644
      {
          if (const uint32_t instead = FindMenu(base, context, T_SAFE_AREA_NEXT))
 diff --git a/runtime/first_run_safe_area.h b/runtime/first_run_safe_area.h
-index 3123ab0..0be448a 100644
+index 3123ab0..8e22959 100644
 --- a/runtime/first_run_safe_area.h
 +++ b/runtime/first_run_safe_area.h
-@@ -1,10 +1,20 @@
+@@ -1,10 +1,21 @@
  #pragma once
  
 +#include <cstdint>
@@ -660,6 +668,7 @@ index 3123ab0..0be448a 100644
  namespace safe_area
  {
 +    void TraceStack(unsigned char* base);   // MW2_TRACE_MENUS=1
++    bool Paused(unsigned char* base);     // the pause menu is open, also under a page of its own
 +    graphics_page::From SettingsFrom(unsigned char* base);   // whether the settings can be opened here, and how
 +    // Whether the title's Friends page is in front.
 +    bool OnFriends(uint8_t* base);
@@ -1927,10 +1936,26 @@ index 9e879c7..291f862 100644
  
  void vk::renderer::CollectOcclusionQueries(void (*deliver)(uint32_t tag, uint64_t samples))
 diff --git a/runtime/gpu/vulkan/renderer_libraries.cpp b/runtime/gpu/vulkan/renderer_libraries.cpp
-index 7662e74..f3e0bd4 100644
+index 7662e74..049251c 100644
 --- a/runtime/gpu/vulkan/renderer_libraries.cpp
 +++ b/runtime/gpu/vulkan/renderer_libraries.cpp
-@@ -496,6 +496,8 @@ void vk::renderer::ReleasePrepared(const char* why)
+@@ -318,10 +318,14 @@ namespace vk::renderer::detail
+             if (p.busy.count(hash))
+             {
+                 const auto from = std::chrono::steady_clock::now();
+-                p.done.wait(lock, [&] { return !p.busy.count(hash); });
++                // Not for long: a worker has the lowest priority, and on a busy machine it may get no time at all. One
++                // such wait lasted 50 seconds, and the other player of the match was lost. What the worker makes later
++                // stays in ready, and is given back with the rest.
++                const bool made = p.done.wait_for(lock, std::chrono::milliseconds(100), [&] { return !p.busy.count(hash); });
+                 p.waitMicroseconds += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                     std::chrono::steady_clock::now() - from).count());
+                 p.waited++;
++                if (!made) return false;
+             }
+         }
+         auto found = p.ready.find(hash);
+@@ -496,6 +500,8 @@ void vk::renderer::ReleasePrepared(const char* why)
      platform::ReturnFreedMemory();
  }
  
@@ -2219,7 +2244,7 @@ index ac06534..79aa390 100644
          DPdx = 207, DPdy = 208,
          ConvertFToU = 109, ConvertFToS = 110, ConvertSToF = 111,
 diff --git a/runtime/gpu/vulkan/texture_cache.cpp b/runtime/gpu/vulkan/texture_cache.cpp
-index 218c873..8705ffb 100644
+index 218c873..98df1ca 100644
 --- a/runtime/gpu/vulkan/texture_cache.cpp
 +++ b/runtime/gpu/vulkan/texture_cache.cpp
 @@ -1,4 +1,6 @@
@@ -2499,7 +2524,7 @@ index 218c873..8705ffb 100644
          if (empty <= 25) { image.fromAnEmptyBlock = false; return; }
          if (empty <= 60) return;
          if (!image.fromAnEmptyBlock && g.emptyThisSegment.size() < 64)
-@@ -1860,6 +1905,66 @@ namespace
+@@ -1860,6 +1905,68 @@ namespace
          image.orphaned = true;
      }
  
@@ -2540,8 +2565,10 @@ index 218c873..8705ffb 100644
 +    Sharp sharp;
 +
 +    // A plain 2D texture of a format the pack holds, read by the device as it is.
++    // Not the Ray Gun's: it is drawn through the textures of a gun of the title's, whose sharper pictures are not its own.
 +    bool SharpCould(const gpu::TextureFetch& fetch)
 +    {
++        if (fetch.d[5] & ray_gun::kMark) return false;
 +        const uint32_t format = fetch.Format();
 +        return (format == 18 || format == 19 || format == 20 || format == 49 || format == 59) && fetch.Dimension() == gpu::TextureDimension::D2OrStacked &&
 +               !fetch.Stacked() && gpu::hd::Have() && !DecodeInSoftware(format);
@@ -2566,7 +2593,7 @@ index 218c873..8705ffb 100644
      // A texture read again as its memory holds it now, through the fetch
      // constant it was uploaded from, in two halves. Prepare is the half that
      // is arithmetic on guest memory -- the signature, the read and its byte
-@@ -1883,6 +1988,8 @@ namespace
+@@ -1883,6 +1990,8 @@ namespace
              bytesPerBlock = from.bytesPerBlock;
              decode = DecodeInSoftware(from.xenosFormat);
              skin = wanted = from.skin;
@@ -2575,7 +2602,7 @@ index 218c873..8705ffb 100644
          }
  
          uint64_t id;
-@@ -1909,6 +2016,8 @@ namespace
+@@ -1909,6 +2018,8 @@ namespace
          // Prepare read asks for; zero is the title's own bytes. The same
          // unless Prepare read something that says otherwise.
          uint64_t skin = 0, wanted = 0;
@@ -2584,7 +2611,7 @@ index 218c873..8705ffb 100644
  
          // What Prepare leaves.
          gpu::TextureData data;                         // as read
-@@ -2007,7 +2116,10 @@ namespace
+@@ -2007,7 +2118,10 @@ namespace
          if (job.measure || job.refill)
              job.empty = EmptyPercent(job.data.bytes.data(), job.data.bytes.size());
          if (job.refill && job.empty > 25) return;
@@ -2596,7 +2623,7 @@ index 218c873..8705ffb 100644
          {
              const uint64_t key = gpu::replace::KeyOf(job.data, job.xenosFormat);
              gpu::replace::Dump(key, job.data, job.fetch);
-@@ -2067,6 +2179,7 @@ namespace
+@@ -2067,6 +2181,7 @@ namespace
      bool Restage(const Reread& job)
      {
          if (!job.boxes.empty()) return StageBoxes(job);
@@ -2604,7 +2631,7 @@ index 218c873..8705ffb 100644
          // Still the replacement it holds: nothing of what was read is shown.
          if (job.skin && job.wanted == job.skin) return job.data.ok;
          const bool staged = !job.skin && Stage(job);
-@@ -2216,6 +2329,156 @@ namespace
+@@ -2216,6 +2331,156 @@ namespace
          flush();
      }
  
@@ -2761,7 +2788,7 @@ index 218c873..8705ffb 100644
      // The fetch constant is unchanged when only the bytes are, so the cache would
      // otherwise hand back the upload taken the first time the texture was bound.
      void RefreshIfChanged(uint64_t id)
-@@ -2260,12 +2523,34 @@ namespace
+@@ -2260,12 +2525,34 @@ namespace
          }
          // Watched, and written since: due now, whatever the schedule says.
          if (!image->watchStamp && g.frame - image->checkedFrame < image->signPeriod) return;
@@ -2796,7 +2823,7 @@ index 218c873..8705ffb 100644
          const uint64_t now = SignImage(*image, true);
          if (now == image->signature)
          {
-@@ -2307,6 +2592,7 @@ namespace
+@@ -2307,6 +2594,7 @@ namespace
          PrepareAll(&job, 1);
          if (!Restage(job)) return;
          image->signature = now;
@@ -2804,7 +2831,7 @@ index 218c873..8705ffb 100644
          g.refreshed++;
          NoteEmptiness(*image, job.data, job.empty);
      }
-@@ -2334,6 +2620,8 @@ void vk::textures::SetBudget(uint64_t bytes)
+@@ -2334,6 +2622,8 @@ void vk::textures::SetBudget(uint64_t bytes)
      g.budget = std::max(bytes, floor);
  }
  
@@ -2813,7 +2840,7 @@ index 218c873..8705ffb 100644
  void vk::textures::MemoryWritten(uint32_t physicalAddress, uint32_t size)
  {
      g.epoch++;
-@@ -2381,6 +2669,12 @@ namespace
+@@ -2381,6 +2671,12 @@ namespace
      {
          Image& image = g.images[size_t(id - 1)];
          Unname(id, image);
@@ -2826,7 +2853,7 @@ index 218c873..8705ffb 100644
          g.liveBytes -= image.bytes;
          g.doomed.push_back(std::move(image));
          image = Image{};
-@@ -2499,6 +2793,7 @@ namespace
+@@ -2499,6 +2795,7 @@ namespace
  
  void vk::textures::NewFrame()
  {
@@ -2834,7 +2861,7 @@ index 218c873..8705ffb 100644
      // The frame ending is the one after the late reads of the frame before:
      // bound in it, or not.
      size_t kept = 0;
-@@ -2563,6 +2858,7 @@ void vk::textures::BeginUploads(uint32_t index)
+@@ -2563,6 +2860,7 @@ void vk::textures::BeginUploads(uint32_t index)
          }
      }
      vkResetCommandPool(g.device, slot.pool, 0);
@@ -2842,7 +2869,7 @@ index 218c873..8705ffb 100644
      slot.recording = false;
      slot.segment = 0;
      slot.used = slot.wanted = 0;
-@@ -2663,26 +2959,28 @@ namespace
+@@ -2663,26 +2961,28 @@ namespace
          static const bool on =
              !env::Text("MW2_TEXTURE_SAME_BYTES") || env::Flag("MW2_TEXTURE_SAME_BYTES");
          if (!on || !base || !extents.baseBytes) return 0;
@@ -2879,7 +2906,7 @@ index 218c873..8705ffb 100644
              image.names.assign(1, key);
              image.content = content;
              image.address = extents.baseAddress;
-@@ -2704,6 +3002,13 @@ namespace
+@@ -2704,6 +3004,13 @@ namespace
              g.sameBytes++;
              g.sameBytesSize += image.bytes;
              return g.byFetch[key] = id | (uint64_t(sampler) << kSamplerShift);
@@ -2893,7 +2920,7 @@ index 218c873..8705ffb 100644
          }
          return 0;
      }
-@@ -2727,7 +3032,7 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2727,7 +3034,7 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
      {
          const uint64_t named = recent.id;
          Rebind(named);
@@ -2902,7 +2929,7 @@ index 218c873..8705ffb 100644
      }
  
      // The same texture under another sampler state: the image is held already.
-@@ -2746,8 +3051,9 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2746,8 +3053,9 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
          // takes this name from it with the others.
          const uint64_t named = g.byFetch[key] =
              held->second | (uint64_t(sampler) << kSamplerShift);
@@ -2914,7 +2941,7 @@ index 218c873..8705ffb 100644
      }
  
      stutters::Timed timed(stutters::kNewTextures);
-@@ -2761,9 +3067,26 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2761,9 +3069,26 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
      const uint64_t watchStamp = TrackSource(extents.baseAddress, base ? extents.baseBytes : 0,
                                              extents.mipAddress, mips ? extents.mipBytes : 0);
      Signed sign;
@@ -2944,7 +2971,7 @@ index 218c873..8705ffb 100644
      if (!data.ok)
      {
          Fail(data.error ? data.error : "unreadable", error);
-@@ -2783,22 +3106,27 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2783,22 +3108,27 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
          replacement = gpu::replace::Load(skin, data, fetch, SampledAsGamma(fetch), &frame);
          if (!replacement) skin = 0;
      }
@@ -2977,7 +3004,7 @@ index 218c873..8705ffb 100644
      if (id == kNone && replacement)
      {
          // Too large for the device, or no memory for it: the title's own
-@@ -2829,8 +3157,18 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
+@@ -2829,8 +3159,18 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
          uploaded->skin = skin;
          uploaded->frame = frame;
          if (skin) gpu::replace::Applied();
@@ -2997,7 +3024,7 @@ index 218c873..8705ffb 100644
      // A failure is cached too: the same six dwords fail the same way, and a
      // texture bound every frame would otherwise fail thousands of times.
      g.byFetch[key] = named;
-@@ -2876,6 +3214,7 @@ namespace
+@@ -2876,6 +3216,7 @@ namespace
                  g.signNanos += job.signNanos;
                  if (job.signature == image.signature || !Restage(job)) return;
                  image.signature = job.signature;
@@ -3005,7 +3032,7 @@ index 218c873..8705ffb 100644
                  if (job.measure)
                  {
                      // Counted as the bind's read would have been.
-@@ -2906,6 +3245,7 @@ namespace
+@@ -2906,6 +3247,7 @@ namespace
                      if (!Restage(job)) return;
                      if constexpr (diag::kOn) g.lateRestages.push_back(job.id);
                      image.signature = job.signature;
@@ -3013,7 +3040,7 @@ index 218c873..8705ffb 100644
                      image.fromAnEmptyBlock = false;
                      g.refilledBeforeSubmit++;
                      return;
-@@ -2972,6 +3312,7 @@ void* vk::textures::EndSegment()
+@@ -2972,6 +3314,7 @@ void* vk::textures::EndSegment()
      {
          stutters::Timed timed(stutters::kRefreshedTextures);
          report::Timed spent(report::kTextures);
@@ -3021,7 +3048,7 @@ index 218c873..8705ffb 100644
          RefreshRewritten();
          RefreshEmpty();
      }
-@@ -3076,6 +3417,7 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
+@@ -3076,6 +3419,7 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
  {
      Image* image = Find(id);
      if (!image) return Fail("no such texture", error);
@@ -3029,7 +3056,7 @@ index 218c873..8705ffb 100644
      // An adopted entry only borrows a view; there is no image here to copy from.
      if (!image->image) return Fail("the texture is borrowed", error);
  
-@@ -3184,6 +3526,8 @@ namespace
+@@ -3184,6 +3528,8 @@ namespace
  #ifdef MW2_ANDROID
          const std::string& cache = android::GetPaths().cache;
          return cache.empty() ? std::string() : cache + "/" + name;
@@ -3038,7 +3065,7 @@ index 218c873..8705ffb 100644
  #else
          return name;
  #endif
-@@ -3307,6 +3651,7 @@ namespace
+@@ -3307,6 +3653,7 @@ namespace
      void CloseAheadWindow()
      {
          Ahead& a = g_ahead;
@@ -3046,7 +3073,7 @@ index 218c873..8705ffb 100644
          if (!gpu::watch::Enabled()) return;
          if (!a.read) ReadAheadList();
          std::vector<ahead::Entry> fresh;
-@@ -3345,8 +3690,9 @@ namespace
+@@ -3345,8 +3692,9 @@ namespace
          a.list = ahead::Merge(fresh, a.list);
          a.due.assign(a.list.size(), 0);
          a.next = 0;
@@ -3058,7 +3085,7 @@ index 218c873..8705ffb 100644
               (unsigned long long)textures, (unsigned long long)(bytes >> 20), fresh.size(), a.list.size());
          if (!fresh.empty()) KeepAheadList(a.list);
      }
-@@ -3359,21 +3705,317 @@ void vk::textures::FrameDrew(bool world)
+@@ -3359,21 +3707,317 @@ void vk::textures::FrameDrew(bool world)
      {
      case ahead::Course::Step::Open: OpenAheadWindow(); break;
      case ahead::Course::Step::Close: CloseAheadWindow(); break;
@@ -3378,7 +3405,7 @@ index 218c873..8705ffb 100644
      {
          const size_t i = a.next;
          a.next = (a.next + 1) % count;
-@@ -3387,7 +4029,7 @@ void vk::textures::UploadAhead()
+@@ -3387,7 +4031,7 @@ void vk::textures::UploadAhead()
              a.held++;
              continue;
          }
@@ -3387,7 +3414,7 @@ index 218c873..8705ffb 100644
              (slot.staging.buffer && slot.used * 2 >= slot.staging.size))
              break;
          // Room for what play then brings: the images an upload ahead makes
-@@ -3404,7 +4046,7 @@ void vk::textures::UploadAhead()
+@@ -3404,7 +4048,7 @@ void vk::textures::UploadAhead()
          if (holds == Holds::Never) a.due[i] = kNotAgain;
          if (holds == Holds::Other)
          {
@@ -3396,7 +3423,7 @@ index 218c873..8705ffb 100644
              a.signedOther++;
          }
          if (holds != Holds::Its) continue;
-@@ -3452,6 +4094,15 @@ void vk::textures::Report()
+@@ -3452,6 +4096,15 @@ void vk::textures::Report()
               " after a load bound, which was kept %llu times",
               (unsigned long long)(a.runUploaded + a.uploaded), (unsigned long long)a.loads,
               (unsigned long long)((a.runBytes + a.bytes) >> 20), (unsigned long long)a.kept);
@@ -3630,17 +3657,18 @@ index 1b332bc..e5de44a 100644
              for (uint32_t at = 0; at < copy.size; at += 2 * kStripe)
                  std::memmove(to + at, from + at, kStripe);
 diff --git a/runtime/kernel/input.cpp b/runtime/kernel/input.cpp
-index 0d74bbe..b841301 100644
+index 0d74bbe..a1b1d88 100644
 --- a/runtime/kernel/input.cpp
 +++ b/runtime/kernel/input.cpp
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
++#include "../survival_options.h"
 +#include "../first_run_safe_area.h"
 +#include "../delay_meter.h"
 +#include "../tv_clock.h"
  // XamInput* -- gamepad state. Backed by SDL3 when available; otherwise reports
  // "no controller connected" unless an explicit diagnostic input script is set.
  // On Android the touch controls and any physical pad (android/) answer first.
-@@ -15,6 +18,9 @@
+@@ -15,6 +19,9 @@
  #include "../player.h"
  #include "../friends.h"
  #include "../guide.h"
@@ -3650,11 +3678,12 @@ index 0d74bbe..b841301 100644
  #include "../signin.h"
  #include "../stutters.h"
  #include "../gpu/vulkan/renderer.h"
-@@ -785,6 +791,12 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -785,6 +792,13 @@ PPC_FUNC(__imp__XamInputGetState)
               round.seconds, round.still);
      online::Frame();
      console::Pump(ctx, base);
 +    native_panel::Frame(ctx, base);
++    if (ctx.r3.u32 == 0) survival::Frame(ctx, base);
 +#ifdef T_SAFE_AREA_MENU
 +    if (ctx.r3.u32 == 0) safe_area::TraceStack(base);
 +#endif
@@ -3663,7 +3692,7 @@ index 0d74bbe..b841301 100644
  
      uint32_t user  = ctx.r3.u32;
      uint32_t sAddr = ctx.r5.u32;
-@@ -902,7 +914,7 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -902,7 +916,7 @@ PPC_FUNC(__imp__XamInputGetState)
                  else vk::renderer::FlashSeen("pad Y");
              }
              wasDown = isDown;
@@ -3672,7 +3701,7 @@ index 0d74bbe..b841301 100644
          }
  
          auto axis = [&](SDL_GamepadAxis a){ return pad ? SDL_GetGamepadAxis(pad, a) : int16_t(0); };
-@@ -988,7 +1000,12 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -988,7 +1002,12 @@ PPC_FUNC(__imp__XamInputGetState)
          const uint16_t held = uint16_t(b | stick | (guide ? signin::kGuide : 0));
          const bool picking = friends::Input(user, held);
          const bool guided = guide::Input(user, picking ? uint16_t(0) : held) || picking;
@@ -3686,7 +3715,7 @@ index 0d74bbe..b841301 100644
          b &= uint16_t(~signin::kGuide);
          if (taken)
          {
-@@ -997,6 +1014,10 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -997,6 +1016,10 @@ PPC_FUNC(__imp__XamInputGetState)
              axes[0] = axes[1] = axes[2] = axes[3] = 0;
          }
  
@@ -3697,7 +3726,7 @@ index 0d74bbe..b841301 100644
          Latch& latch = g_latch[user];
          const bool changed = latch.buttons != b ||
                               std::memcmp(latch.triggers, triggers, sizeof triggers) != 0 ||
-@@ -1037,6 +1058,10 @@ PPC_FUNC(__imp__XamInputGetState)
+@@ -1037,6 +1060,10 @@ PPC_FUNC(__imp__XamInputGetState)
          if (signin::Input(user, buttons)) buttons = 0;
          if (g_scripted[user])
          {
@@ -3708,6 +3737,18 @@ index 0d74bbe..b841301 100644
              Latch& latch = g_latch[user];
              const bool changed = latch.buttons != buttons ||
                  std::memcmp(latch.triggers, g_scriptTriggers[user], sizeof latch.triggers) != 0 ||
+diff --git a/runtime/kernel/kernel.h b/runtime/kernel/kernel.h
+index 6cbff4b..1bb1743 100644
+--- a/runtime/kernel/kernel.h
++++ b/runtime/kernel/kernel.h
+@@ -137,6 +137,7 @@ namespace kernel
+     // session of the title's has started and not ended. A run that has made
+     // no session (a campaign) plays from the first level it asks for on.
+     bool Playing();
++    uint64_t MatchedWith(bool& host);   // the other player of this player's match
+ 
+     // Content packages -- saved games. The title mounts one as a lettered drive
+     // ("save0:") and then opens "save0:\savegame.svg" through the ordinary file
 diff --git a/runtime/kernel/net.cpp b/runtime/kernel/net.cpp
 index eb3fe68..d655bcb 100644
 --- a/runtime/kernel/net.cpp
@@ -3738,7 +3779,7 @@ index eb3fe68..d655bcb 100644
      if (got < 0) { t_lastError = LastHostError(); ctx.r3.u64 = uint32_t(-1); return; }
      std::memcpy(GuestPtr<char>(ctx.r5.u32), bounce.data(), size_t(got));
 diff --git a/runtime/kernel/xam.cpp b/runtime/kernel/xam.cpp
-index b2b2676..084d7ca 100644
+index b2b2676..c4f2539 100644
 --- a/runtime/kernel/xam.cpp
 +++ b/runtime/kernel/xam.cpp
 @@ -19,6 +19,7 @@
@@ -3971,6 +4012,29 @@ index b2b2676..084d7ca 100644
      if (enumerator->downloaded)
      {
          count = kernel::ListDownloadedContent(ctx.r5.u32, ctx.r6.u32, enumerator->next);
+@@ -1939,6 +2078,22 @@ void kernel::RepublishSessions()
+     PublishJoinable();
+ }
+ 
++// The other player of the match that is on or about to be, by the number friends know each other by; 0 alone. `host`: it is this player's.
++uint64_t kernel::MatchedWith(bool& host)
++{
++    const uint64_t me = online::Account() & 0xFFFFFFFFFFFFull;
++    std::lock_guard g(g_sessionLock);
++    uint64_t made = 0, other = 0;
++    for (const auto& [object, s] : g_sessions)
++        for (const auto& [xuid, inPrivate] : s.members)
++            if (const uint64_t id = xuid & 0xFFFFFFFFFFFFull; id && id != me && s.made >= made)
++            {
++                made = s.made; other = id;
++                host = (s.flags & kHost) != 0;
++            }
++    return other;
++}
++
+ bool kernel::Playing()
+ {
+     {
 diff --git a/runtime/main.cpp b/runtime/main.cpp
 index 0297066..c52436b 100644
 --- a/runtime/main.cpp
@@ -4014,18 +4078,21 @@ index 0297066..c52436b 100644
      // is the ring consumer's alone (gpu.cpp), and the threads started from
      // here take this thread's cores with them.
 diff --git a/runtime/mods.cpp b/runtime/mods.cpp
-index 5371ccd..eb0b494 100644
+index 5371ccd..3e03af7 100644
 --- a/runtime/mods.cpp
 +++ b/runtime/mods.cpp
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,10 @@
  #ifdef T_Scr_LoadScript
  
  #include "mods.h"
 +#include "ray_gun.h"
++#include "survival_options.h"
++#include "weapon_stats.h"
++#include "shop_more.h"
  #include "env.h"
  #include "guest.h"
  #include "log.h"
-@@ -183,7 +184,8 @@ namespace
+@@ -183,7 +187,8 @@ namespace
              for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
              {
                  if (!it->is_regular_file(ec)) continue;
@@ -4035,7 +4102,7 @@ index 5371ccd..eb0b494 100644
                  const auto [at, added] = g_files.try_emplace(relative, ModFile{ it->path(), name });
                  if (added) count++;
                  else LOGI("mods: %s/%s is not used: %s, listed first, has that file", name.c_str(), relative.c_str(),
-@@ -197,6 +199,10 @@ namespace
+@@ -197,6 +202,12 @@ namespace
          if (const std::string_view text = awzombiebots::Script(); !text.empty())
              g_files.try_emplace(std::string(awzombiebots::kPath) + ".gsc",
                                  ModFile{ {}, "the port", text, awzombiebots::kGameType });
@@ -4043,15 +4110,62 @@ index 5371ccd..eb0b494 100644
 +        // The port's own script for the Ray Gun, unless it is switched off.
 +        if (const std::string_view text = ray_gun::Script(); !text.empty())
 +            g_files.try_emplace(std::string(ray_gun::kPath) + ".gsc", ModFile{ {}, "the port", text, {} });
++        if (const std::string_view text = survival::Script(); !text.empty())
++            g_files.try_emplace(std::string(survival::kPath) + ".gsc", ModFile{ {}, "the port", text, {} });
  #endif
          g_any.store(!g_files.empty(), std::memory_order_release);
      }
-@@ -686,7 +692,29 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
+@@ -512,6 +523,7 @@ namespace
+     void BeginLoad()
+     {
+         std::lock_guard held(g_lock);
++        survival::LevelLoads();
+         Scan();
+         g_load++;
+         g_entries.clear();
+@@ -621,6 +633,12 @@ static void DumpScript(PPCContext& ctx, uint8_t* base, const std::string& asked)
+     if (!written.insert(path).second) return;
+     mods::script::File file;
+     if (!StockScript(ctx, base, path, &file)) return;
++    {   // and as it is, for finding a number in it (survival_options.cpp)
++        const fs::path raw = fs::path(folder) / (path + ".bin");
++        std::error_code made;
++        fs::create_directories(raw.parent_path(), made);
++        std::ofstream(raw, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(file.bytecode.data()), std::streamsize(file.bytecode.size()));
++    }
+     std::vector<uint8_t> text;
+     std::string error;
+     if (!mods::script::Decompile(file.bytecode, file.stack, text, error))
+@@ -676,6 +694,11 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
+         const uint32_t asset = type == kScriptFile ? ServeScript(ctx, base, asked) : ServeRawFile(base, asked);
+         if (asset) return asset;
+     }
++#if defined(MW3_TITLE)
++    if (type == kScriptFile)
++        if (const std::string path = ScriptPath(asked); path == "maps/_so_survival")
++            if (const uint32_t asset = LoadedAsset(ctx, base, kScriptFile, asked)) survival::Stock(path, base + PPC_LOAD_U32(asset + 20), PPC_LOAD_U32(asset + 12));
++#endif
+     if (type == kScriptFile) DumpScript(ctx, base, asked);
+     else DumpRawFile(ctx, base, asked);
+     return 0;
+@@ -686,7 +709,43 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
  GUEST_HOOK(T_DB_FindXAssetHeader)
  {
      if (const uint32_t asset = ServeAsset(ctx, base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
 +#ifdef MW3_TITLE
 +    if (const uint32_t asset = ray_gun::Text(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
++    if (const uint32_t asset = shop_more::Text(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
++    if (weapon_stats::Mine(base, ctx.r3.u32, ctx.r4.u32))
++    {
++        const uint32_t text = weapon_stats::Text(base, ctx.r4.u32, [&](uint32_t type, uint32_t name) {
++            PPCContext own = ctx;
++            own.r1.u64 = (ctx.r1.u32 - 0x200) & ~0xFull;
++            own.r3.u64 = type; own.r4.u64 = name; own.r5.u64 = 0;
++            GUEST_FUNC(T_DB_FindXAssetHeader)(own, base);
++            return own.r3.u32;
++        });
++        if (text) { ctx.r3.u64 = text; return; }
++    }
 +#endif
 +    const uint32_t type = ctx.r3.u32, name = ctx.r4.u32;
 +#ifdef MW3_TITLE
@@ -4072,16 +4186,18 @@ index 5371ccd..eb0b494 100644
      GUEST_ORIG(T_DB_FindXAssetHeader)(ctx, base);
 +#ifdef MW3_TITLE
 +    ray_gun::Found(base, type, name, ctx.r3.u32);
++    shop_more::Found(base, type, name, ctx.r3.u32);
++    weapon_stats::Found(base, type, name, ctx.r3.u32);
 +#endif
  }
  #else
  // Advanced Warfare's lookup is hooked in aw_update_language.cpp, which asks here first.
-@@ -708,6 +736,9 @@ GUEST_HOOK(T_DB_IsXAssetDefault)
+@@ -708,6 +767,9 @@ GUEST_HOOK(T_DB_IsXAssetDefault)
          const auto it = g_assets.find(type == kScriptFile ? "s:" + ScriptPath(asked) : "r:" + Lower(asked));
          if (it != g_assets.end() && it->second.served) { ctx.r3.u64 = 0; return; }
      }
 +#ifdef MW3_TITLE
-+    if (ray_gun::Mine(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = 0; return; }
++    if (ray_gun::Mine(base, ctx.r3.u32, ctx.r4.u32) || weapon_stats::Mine(base, ctx.r3.u32, ctx.r4.u32) || shop_more::Mine(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = 0; return; }
 +#endif
      GUEST_ORIG(T_DB_IsXAssetDefault)(ctx, base);
  }
@@ -4970,10 +5086,10 @@ index 028d0ef..6aae915 100644
      inline void TitlePresented() {}
      inline void Finished(uint64_t, bool) {}
 diff --git a/runtime/title.h b/runtime/title.h
-index 0f5dee3..92c8e20 100644
+index 0f5dee3..1a3a926 100644
 --- a/runtime/title.h
 +++ b/runtime/title.h
-@@ -3281,6 +3281,12 @@
+@@ -3281,6 +3281,22 @@
  #elif defined(MW3_TITLE)
  
  #define MW2_TITLE_NAME  "MW3 campaign"
@@ -4982,11 +5098,21 @@ index 0f5dee3..92c8e20 100644
 +#define T_COOP_ONLINE 1
 +// As the multiplayer, it logs on to the publisher's lobby before its Xbox LIVE menus (online/demonware.cpp stands in for it).
 +#define T_DW_LOBBY 1
++#define T_DATA_ClPausedDvar    0x836FE630u         // -> cl_paused; the frame loops stop while its number, at +8, is not 0
++#define T_HitPlaceFactor       821FDF38            // (the place hit, weapon, ..) -> f1: 4 for a head, 1.5 for a chest
++#define T_G_Damage             821FE740            // (who is hit, by what, by whom, .., r8 how much, .., r10 the means of death); +268 of each is set for a player
++#define T_PerkInTable          823448D0
++#define T_PerkKind             82344820
++#define T_PLAYER_PERKS         1200u               // a player's perks, a bit each in the order of the names at 82508B20
++#define T_MatchStepUnderWay    8236D8E0            // the server thread has a frame the client waits for (sub_8236D938)
++#define T_MatchStepDone        822A3170
++#define T_DATA_Dvars           0x83C18290u         // the variables side by side, 0x44 each: { name, .., +8 the value or its text }
++#define T_Dvar_SetInt          82300770            // (dvar, number)
 +#define T_COOP_TIMEOUT_DVAR    "coop_hosttimeout"   // ms, 3000; read by sub_821F1EC0
  #define T_ENTRY_POINT   0x82459E58u          // the XEX header's ENTRY_POINT
  
  // As the multiplayer's: the handle sub_822A35E0 waits on, reset by
-@@ -3386,6 +3392,7 @@
+@@ -3386,6 +3402,7 @@
  // scripts are loaded after that call, while the loader is still open.
  // Scr_LoadLevel runs the map's main() ([83171E38]).
  #define T_DB_FindXAssetHeader   8217D6D8   // (type, name, allowCreateDefault) -> the asset
@@ -4994,7 +5120,7 @@ index 0f5dee3..92c8e20 100644
  #define T_DB_IsXAssetDefault    8217D9C0   // (type, name) -> bool
  #define T_DB_FindXAssetEntry    8217D400   // (type, name) -> the database's entry, 0 when it has none
  #define T_G_LoadScripts         8221B260
-@@ -3433,6 +3440,9 @@
+@@ -3433,6 +3450,9 @@
  // takes back of a turn is owed to the stick until the scene has turned by
  // it (mouse_look.h, OwedStick; mw3#31).
  #define T_AIM_TURN_OWED           1

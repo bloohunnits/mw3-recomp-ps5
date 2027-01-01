@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -259,6 +261,23 @@ namespace
         for (uint32_t i = 0x6C; i < 0x80; i += 4) PPC_STORE_U32(surf + i, 0);
     }
 
+    // The gun as others see it lies about the trigger in the pack and about the palm in the title: moved there. Its points are
+    // { x, y, z, a sign } in 16 bits by a scale, which is made wide enough for where they go.
+    void Palm(uint8_t* base)
+    {
+        float by[3] = { -8.0f, 0.0f, -1.5f };
+        if (const char* set = env::Text("MW2_RAY_GUN_PALM")) std::sscanf(set, "%f,%f,%f", &by[0], &by[1], &by[2]);      // for finding the place
+        const uint32_t from = ray_gun::pack::At(0, "world"), points = PPC_LOAD_U32(from), at = PPC_LOAD_U32(from + 20);
+        const float was = std::bit_cast<float>(PPC_LOAD_U32(from + 8)), now = was + std::max({ std::abs(by[0]), std::abs(by[1]), std::abs(by[2]) }) / 32767.0f;
+        for (uint32_t i = 0; i < points; i++)
+            for (uint32_t k = 0; k < 3; k++)
+            {
+                const uint32_t word = at + i * 20 + k * 2;
+                PPC_STORE_U16(word, uint16_t(int16_t(std::lround((int16_t(PPC_LOAD_U16(word)) * was + by[k]) / now))));
+            }
+        PPC_STORE_U32(from + 8, std::bit_cast<uint32_t>(now));
+    }
+
     // A copy of a model with these surfaces at every distance. A model has four levels from +40, 28 bytes apart: +04 how many surfaces,
     // +08 the file they are of { name, surfaces, ..., the bones they follow }, +0C those bones, +24 the first surface.
     uint32_t Copy(uint8_t* base, uint32_t from, std::initializer_list<const char*> surfaces)
@@ -306,6 +325,7 @@ bool ray_gun::pack::Bring(uint8_t* base, uint32_t pistol, const Find& find)
     if (g_again) records = chips = 0;
     g_again = false;
     const auto fail = [&](const char* what, const char* which = "") { LOGW("ray gun: %s %s", what, which); failed = true; return false; };
+    const bool fresh = !records;
     if (!records)
     {
         static std::unordered_map<std::string, uint32_t> places;        // by type and name, for good
@@ -369,6 +389,7 @@ bool ray_gun::pack::Bring(uint8_t* base, uint32_t pistol, const Find& find)
         stand.was = std::move(now);
     }
     g_records.store(records, std::memory_order_release);
+    if (fresh) Palm(base);
     Notes(base, At(0, "notes") + 32);
     uint32_t i = 0;
     for (const char* name : { "gun", "world" })
@@ -378,6 +399,16 @@ bool ray_gun::pack::Bring(uint8_t* base, uint32_t pistol, const Find& find)
         g_faces[i++][1] = PPC_LOAD_U32(from + 4) * 6;
     }
     return true;
+}
+
+// The title lays its list of materials anew once a level's are all in, which can be after the gun was made (the big levels: no rings, no
+// blast were drawn there). Looked at once a frame.
+void ray_gun::pack::Keep(uint8_t* base)
+{
+    const uint32_t records = g_records.load(std::memory_order_acquire);
+    if (!records || g_places.empty() || PPC_LOAD_U32(kBySort + kFirstSort * 12) == (0x10000u | (g_places[0] - kMaterials) / kMaterialBytes)) return;
+    LOGI("ray gun: its materials are put back in the level's list");
+    Materials(base, records);
 }
 
 uint32_t ray_gun::pack::Hand(uint8_t* base, uint32_t from)

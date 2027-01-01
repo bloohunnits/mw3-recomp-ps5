@@ -30,7 +30,7 @@ namespace
 
     // The words handed to the title, in its memory: a name of the game's text, and the text.
     struct Words { const char* text; uint32_t at; };
-    Words g_name{ "WEAPON_RAYGUN" }, g_about{ "PERKS_RAYGUN" }, g_price{ "5000" }, g_rank{ "0" }, g_index{ "44" }, g_gun{ kGun }, g_from{ kFrom };
+    Words g_name{ "WEAPON_RAYGUN" }, g_about{ "PERKS_RAYGUN" }, g_price{ "22000" }, g_rank{ "0" }, g_index{ "44" }, g_gun{ kGun }, g_from{ kFrom };
     Words g_nameText{ "Ray Gun" }, g_aboutText{ "Semi-automatic. Green bolts that burst on whatever they hit." };
     Words g_button{ "SWF_POPUP_BUTTON_NAME(PISTOL_POPUP,9)" };
     uint32_t g_nameAsset = 0, g_aboutAsset = 0;
@@ -133,6 +133,8 @@ namespace
         PPC_STORE_U32(mine + 0x27C, 3000);
         PPC_STORE_U32(mine + 0x280, 2400);
         ray_gun::pack::Weapon(base, at, mine);
+        PPC_STORE_U32(mine + 0x238, 0);      // the bolt itself hurts nobody, a friend least of all: kSource does, and knows who is who
+        PPC_STORE_U32(mine + 0x69C, 0);
         gun = at;
         was = std::move(now);
         LOGI("ray gun: made");
@@ -146,6 +148,7 @@ namespace
         static uint32_t mine = 0, room = 0;
         if (cells == mine || columns < 8 || columns > 64 || rows > 512 || !Pointer(cells)) return;
         const uint32_t row = columns * 8;
+        for (uint32_t i = 0; i < rows; i++) if (Is(base, PPC_LOAD_U32(cells + i * row + 8), kGun)) return;     // in a copy of ours (shop_more.cpp)
         for (uint32_t i = 0; i < rows; i++)
         {
             const uint32_t at = cells + i * row;
@@ -282,7 +285,8 @@ namespace
         LOGI("ray gun: in the shop, a row of its own under the handguns");
     }
 
-    // The title flies the bolt and shows it; the script only hurts who is near where it lands. 1500 down to 300, little to the
+    // The title flies the bolt and shows it; the script only hurts who is near where it lands. As strong here as in Black Ops 2: there a hit does 1000 and the blast 1500
+    // down to 300, against the 120 a bullet of its submachine gun; the MP5's here are 42, so all of it is 42/120 of that. Little to the
     // one who fires. The names are the reload's sounds', which the title numbers by their standing here (ray_gun_pack.cpp).
     constexpr const char* kSource = R"(
 main()
@@ -357,6 +361,9 @@ follow( bolt )
 
 blast( at, struck )
 {
+    if ( isdefined( struck ) && !isplayer( struck ) )
+        self hurt( struck, 350, at );
+
     around = getaispeciesarray( "axis", "all" );
     vehicles = getentarray( "script_vehicle", "code_classname" );
 
@@ -371,12 +378,12 @@ blast( at, struck )
         far = distance( at, one.origin + ( 0, 0, 36 ) );
 
         if ( far < 128 )
-            self hurt( one, int( 1500 - 1200 * far / 128 ), at );
+            self hurt( one, int( 525 - 420 * far / 128 ), at );
     }
 
     far = distance( at, self.origin + ( 0, 0, 36 ) );
 
-    if ( far < 96 )
+    if ( far < 96 && !self hasperk( "specialty_specialgrenade", 1 ) )
         self dodamage( int( 45 - 30 * far / 96 ), at );
 }
 

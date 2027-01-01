@@ -11,6 +11,8 @@
 - **The 0.7 program, in a separate test app (2026-12-31):** scripted Survival runs on Dome at 4096x2400, steady 60 FPS. Deleting the test app's save and starting again brought it back from the backup. The pause menu shows PS5 Settings.
 - **The finished 0.7 download, in a separate test app (2026-12-31):** setup in 110 seconds, then the Black Ops 2 add-on made from an image with the needed files of a France and Canada disc, and a short run on Dome with the Ray Gun on, drawn at 1440p: steady 60 FPS after the map had loaded. PS5 Settings opened.
 
+- **The 0.7.3 program, in a separate test app (2027-01-01):** a one-minute scripted Survival match with the Ray Gun and four perks: 60 FPS in play. Not tried there: the restart from the settings page, and two players. The released 0.7.3 has three later fixes (the Ray Gun's smoke, the body in Who's Who, a lost connection at the start of a match) that were tried on a Mac only.
+
 **On a computer (2026-12-31):**
 
 - New in 0.4: the setup screens with the film and pictures of a real disc, the PlayStation buttons in menus, pause and friends pages, and the settings page.
@@ -21,6 +23,7 @@
 - A whole build with `build.sh`. The public sources and the finished PS5 toolchain came from copies on the same computer, so downloading and building those was not part of the test.
 
 - New in 0.7: the Black Ops 2 add-on, made from a France and Canada disc, with the settings page before and after.
+- New in 0.7.3, on a Mac: each perk, the armor tiers, the perk limit, the Survival options, the warning when two players' settings differ, and both pausing. Two copies played together on one Mac for this.
 - New in 0.7.2: every friend code has 16 letters. Tried with two copies on a Mac: old long codes are replaced at the start, and a code typed for a game on another port connects. The Special Ops menu scrolls to Play with a friend from both sides. Not yet run on a PS5.
 - New in 0.7.1: the add-on finds the gun's parts wherever they are on a disc. Tried with the France and Canada disc and with 12 copies of its level files whose contents had been moved and renumbered, as in another edition: the same gun every time.
 
