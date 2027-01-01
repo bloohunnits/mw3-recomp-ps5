@@ -47,7 +47,7 @@ For people who also own Black Ops 2 on Xbox 360. It adds that game's **Ray Gun**
 - After it was added you can delete the Black Ops 2 `.iso`. Keep the Modern Warfare 3 one.
 - If you delete the app and install it again, add the disc once more.
 - With a friend, both of you need the add-on and both need Ray Gun on.
-- Tested with the France and Canada disc. Other editions may not work yet. If yours does not, a message says so and the game starts as usual. Please [report it](../../issues) with the edition on your box.
+- Any Xbox 360 edition should work: the app looks for the gun's parts wherever they are on your disc. Tried so far with the France and Canada disc. If yours does not work, a message says how many parts were not found and the game starts as usual. Please [report it](../../issues) with that message and the edition on your box.
 
 ## Play with a friend
 

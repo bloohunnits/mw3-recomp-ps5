@@ -10,7 +10,7 @@ No game files are included. You need an .iso of your own disc.
 BLACK OPS 2 ADD-ON (optional)
 Do you also own Black Ops 2 for Xbox 360? Put its .iso in /data/mw3/ too, at any time, and open MW3 Recomp. It makes that game's Ray Gun from your disc.
 Then turn on Ray Gun in PS5 Settings and open the game again. It is in the Survival shop, under Handguns. With a friend, both of you need it.
-Nothing from Black Ops 2 is in this download, and without the disc there is no Ray Gun. Tested with the France and Canada disc; other editions may not work yet.
+Nothing from Black Ops 2 is in this download, and without the disc there is no Ray Gun. Made to work with every Xbox 360 edition of Black Ops 2; tried so far with the France and Canada disc.
 
 PLAY WITH A FRIEND
 Both of you: open Special Ops and choose Play with a friend. One of you types the other's code, once. Leave both games open; it can take a minute.

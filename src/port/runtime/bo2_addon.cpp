@@ -23,14 +23,16 @@ extern "C" long xlzx(const unsigned char* in, long n, unsigned char* out, long c
 namespace
 {
     using Bytes = std::vector<uint8_t>;
-    struct Run { uint32_t at, bytes, source, from; };
+    // A piece of a level file: where it goes, and how it is known again. Editions of a disc hold the same gun at other places, so `source` and
+    // `from` are only where to look first; `probe` is the place in the piece of the 8 bytes (4 in a short one) whose number is `key`, `sum` is the whole's.
+    struct Run { uint32_t at, bytes, source, from, probe, key, sum; };
     struct Own { uint32_t at, bytes; };
     struct Fixed { uint32_t at, kind, steps, type, what, a, b; };
     struct Thing { uint32_t type, name, at; };
-    struct Texture { uint32_t at, bytes, source, from; };       // source 9: in the picture archive, by this number of its name
+    struct Texture { uint32_t at, bytes, from; };               // in the picture archive, by this number of its name
     struct Sound { uint32_t at, bytes, id, file; };
     struct Bones { uint32_t surface, bone, points; };
-    struct Surface { uint32_t points, count, faces, triangles, middle; };
+    struct Surface { uint32_t points, count, faces, triangles, middle; };     // places in the shape's own block, which kShapeRuns fills
     struct Mesh { uint32_t first, last, points, faces, world; };
 #include "bo2_recipe.inc"
 
@@ -152,16 +154,16 @@ namespace
         Stop("This version of Black Ops II is not known yet.");
     }
 
-    Bytes LevelFile(const Bytes& d, const Bytes& key, size_t most)
+    Bytes LevelFile(const Bytes& d, const Bytes& key)
     {
         if (d.size() < 0x200 || std::memcmp(d.data(), "TAffx100", 8)) Stop("This version of Black Ops II is not known yet.");
         char name[32]{}; std::memcpy(name, &d[24], 31);
         const size_t letters = std::max<size_t>(1, std::strlen(name));
         uint8_t hashes[200][4][20];
         for (size_t i = 0; i < sizeof hashes / 4; i++) std::memset(&hashes[0][0][0] + i * 4, name[i % letters], 4);
-        uint32_t turn[4]{}; Bytes out; out.reserve(most + 0x8000);
+        uint32_t turn[4]{}; Bytes out; out.reserve(112u << 20);
         uint8_t made[0x8000];
-        for (size_t at = 0x138, s = 0; out.size() < most; s = (s + 1) & 3)
+        for (size_t at = 0x138, s = 0;; s = (s + 1) & 3)
         {
             if (at % 0x80000 > 0x80000 - 4) at = (at / 0x80000 + 1) * 0x80000;
             if (at + 4 > d.size()) break;
@@ -177,12 +179,11 @@ namespace
             if (got <= 0) Stop("The disc image is damaged. Copy it again.");
             out.insert(out.end(), made, made + got);
         }
-        if (out.size() < most) Stop("This version of Black Ops II is not known yet.");
         return out;
     }
 
     // ---- Modern Warfare 3's level files: one packed stream, a signature before every 2 MB
-    Bytes LevelFile3(const Bytes& d, size_t most)
+    Bytes LevelFile3(const Bytes& d)
     {
         const uint32_t n = d.size() > 0x21 ? U(&d[0x19]) : 0; size_t b = 0x1d + size_t(n) * 12 + 8;
         if (!n || b + 4 > d.size()) Stop("The Modern Warfare 3 disc could not be read.");
@@ -190,10 +191,57 @@ namespace
         if (!std::memcmp(&d[b], "IWff", 4))
             for (size_t at = b + 0x2000; at + 0x2000 < d.size(); at += 0x202000) s.insert(s.end(), d.begin() + long(at + 0x2000), d.begin() + long(std::min(d.size(), at + 0x202000)));
         else s.assign(d.begin() + long(b), d.end());
-        most = (most + 0x7FFF) & ~size_t(0x7FFF);
-        Bytes out(most); long used;
-        if (xlzx(s.data(), long(s.size()), out.data(), long(most), &used, 19) < long(most)) Stop("The Modern Warfare 3 disc could not be read.");
+        Bytes out(size_t(160) << 20); long used;
+        const long got = xlzx(s.data(), long(s.size()), out.data(), long(out.size()), &used, 19);
+        if (got <= 0) Stop("The Modern Warfare 3 disc could not be read.");
+        out.resize(size_t(got));
         return out;
+    }
+
+    // ---- finding the pieces, wherever this edition has them
+    uint32_t Sum(const uint8_t* p, size_t n)
+    {
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+        return uint32_t(h ^ h >> 32);
+    }
+    uint32_t Key8(const uint8_t* p) { uint64_t v; std::memcpy(&v, p, 8); return uint32_t(v * 0x9E3779B97F4A7C15ull >> 32); }
+    uint32_t Key4(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v * 0x9E3779B1u; }
+
+    struct Wanted { const Run* run; uint8_t* to; };
+
+    // Takes the pieces that are in this level file out of `wanted`: first at the places where they were, then by one walk through the whole file.
+    void Collect(const Bytes& level, uint32_t source, std::vector<Wanted>& wanted)
+    {
+        const auto take = [&](const Wanted& w, size_t from) {
+            if (from + w.run->bytes > level.size() || Sum(&level[from], w.run->bytes) != w.run->sum) return false;
+            std::memcpy(w.to, &level[from], w.run->bytes); return true;
+        };
+        wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [&](const Wanted& w) { return w.run->source == source && take(w, w.run->from); }), wanted.end());
+        if (wanted.empty() || level.size() < 8) return;
+        std::vector<uint64_t> maybe(1u << 15);      // a bit for the top 21 of a key: most places are done with here
+        std::multimap<uint32_t, size_t> eight, four;
+        for (size_t i = 0; i < wanted.size(); i++)
+        {
+            const Run& r = *wanted[i].run;
+            (r.bytes >= 8 ? eight : four).emplace(r.key, i);
+            maybe[r.key >> 17] |= 1ull << (r.key >> 11 & 63);
+        }
+        std::vector<bool> got(wanted.size());
+        const auto look = [&](std::multimap<uint32_t, size_t>& keys, uint32_t key, size_t at) {
+            if (!(maybe[key >> 17] >> (key >> 11 & 63) & 1)) return;
+            auto [i, end] = keys.equal_range(key);
+            while (i != end)
+            {
+                const Wanted& w = wanted[i->second];
+                if (at >= w.run->probe && take(w, at - w.run->probe)) { got[i->second] = true; i = keys.erase(i); } else ++i;
+            }
+        };
+        const bool small = !four.empty();
+        for (size_t at = 0; at + 8 <= level.size(); at++) { look(eight, Key8(&level[at]), at); if (small) look(four, Key4(&level[at]), at); }
+        size_t n = 0;
+        for (size_t i = 0; i < wanted.size(); i++) if (!got[i]) wanted[n++] = wanted[i];
+        wanted.resize(n);
     }
 
     // ---- the picture archive: a table { the name's number, the data's, where, bytes }, and the data in blocks of 32 words of orders
@@ -425,29 +473,42 @@ namespace
         return Bytes(std::istreambuf_iterator<char>(in), {});
     }
 
+    Bytes Level(Disc& bo2, const std::string& mw3, const Bytes& key, uint32_t source)
+    {
+#ifdef BO2_TEST_LEVELS      // tests: level files already opened, changed as another edition's would be
+        if (const char* at = std::getenv("BO2_LEVELS")) { std::ifstream in(std::string(at) + "/" + std::to_string(source), std::ios::binary); return Bytes(std::istreambuf_iterator<char>(in), {}); }
+#endif
+        return source == 2 ? LevelFile3(Pistol(mw3)) : LevelFile(bo2.Read(source ? "common_zm.ff" : "zm_transit.ff"), key);
+    }
+
     void All(const std::string& bo2Iso, const std::string& mw3, const std::string& pack)
     {
         Disc bo2(bo2Iso);
         if (!bo2.Has("zm_transit.ff") || !bo2.Has("common_zm.ff")) Stop("That is not a Black Ops II disc for the Xbox 360.");
         const Bytes key = Key(bo2);
-        Bytes records(kRecordBytes), chips(kChipBytes);
-        size_t most[3]{};
-        for (const Run& r : kRuns) most[r.source] = std::max<size_t>(most[r.source], size_t(r.from) + r.bytes);
-        for (const Texture& t : kTextures) if (t.source < 3) most[t.source] = std::max<size_t>(most[t.source], size_t(t.from) + t.bytes);
-        for (const Surface& s : kSurfaces) most[0] = std::max<size_t>({ most[0], size_t(s.points) + s.count * 24, size_t(s.faces) + s.triangles * 6, size_t(s.middle) + 12 });
-        for (uint32_t source = 0; source < 3; source++)     // one at a time: each is up to 100 MB unpacked
+        Bytes records(kRecordBytes), chips(kChipBytes), shape(kShapeBytes);
+        std::vector<Wanted> wanted;
+        for (const Run& r : kRuns) wanted.push_back({ &r, &records[r.at] });
+        for (const Run& r : kChipRuns) wanted.push_back({ &r, &chips[r.at] });
+        for (const Run& r : kShapeRuns) wanted.push_back({ &r, &shape[r.at] });
+        const size_t all = wanted.size();
+        for (uint32_t source = 0; source < 3 && !wanted.empty(); source++)     // one at a time: each is up to 100 MB unpacked
+            Collect(Level(bo2, mw3, key, source), source, wanted);
+        if (!wanted.empty())
         {
-            const Bytes level = source == 2 ? LevelFile3(Pistol(mw3), most[2]) : LevelFile(bo2.Read(source ? "common_zm.ff" : "zm_transit.ff"), key, most[source]);
-            for (const Run& r : kRuns) if (r.source == source) std::memcpy(&records[r.at], &level[r.from], r.bytes);
-            for (const Texture& t : kTextures) if (t.source == source) std::memcpy(&chips[t.at], &level[t.from], t.bytes);
-            if (!source) for (const Mesh& m : kMeshes) Shape(level, m, chips);
+#ifdef BO2_TEST_LEVELS
+            if (const char* to = std::getenv("BO2_LOST")) { std::ofstream f(to); for (const Wanted& w : wanted) f << (w.run >= kRuns && w.run < kRuns + std::size(kRuns) ? 0 : 1) << ' ' << w.run->at << ' ' << w.run->bytes << '\n'; }
+#endif
+            for (const Wanted& w : wanted) LOGW("bo2: not found: piece for %u, %u bytes, of file %u", w.run->at, w.run->bytes, w.run->source);
+            Stop("This edition of the disc is not supported yet (" + std::to_string(wanted.size()) + " of " + std::to_string(all) + " parts not found).");
         }
+        for (const Mesh& m : kMeshes) Shape(shape, m, chips);
         const uint8_t* own = kOwnBytes;
         for (const Own& o : kOwn) { std::memcpy(&records[o.at], own, o.bytes); own += o.bytes; }
-        // Every byte of the records is as it was when this was made; another edition of a disc would differ.
+        // Every byte of the records is as it was when this was made, whichever edition they came from.
         std::string sum; for (const uint8_t b : install::crypto::Sha1(records.data(), records.size())) { char two[3]; std::snprintf(two, sizeof two, "%02x", b); sum += two; }
         if (sum != kRecordsSha) { LOGW("bo2: the records came out as %s", sum.c_str()); Stop("This edition of the disc is not supported yet."); }
-        for (const Texture& t : kTextures) if (t.source == 9) { const Bytes d = Picture(bo2, t.from, 0x9000); std::copy(d.begin(), d.end(), chips.begin() + t.at); }
+        for (const Texture& t : kTextures) { const Bytes d = Picture(bo2, t.from, 0x9000); std::copy(d.begin(), d.end(), chips.begin() + t.at); }
         Sounds(bo2, chips);
 
         Bytes out{ 'R', 'G', 'P', '3' };
