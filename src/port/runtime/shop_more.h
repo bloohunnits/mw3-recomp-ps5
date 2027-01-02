@@ -16,5 +16,6 @@ namespace shop_more
     void Found(uint8_t* base, uint32_t type, uint32_t name, uint32_t asset);
 
     // What is left of a hit for the perks of who is hit and who hits: the bits of each one's perks, 0 for who is no player.
+    bool Blast(uint32_t means);      // a grenade, a rocket or a charge
     int Damage(int much, uint32_t means, uint32_t hit, uint32_t by, bool self);
 }

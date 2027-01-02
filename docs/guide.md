@@ -10,7 +10,9 @@ Three ways in:
 - in the Special Ops menu, choose **PS5 Settings**
 - in a match, pause and press **Triangle**
 
-The first page has three more behind it: **Survival options**, **Graphics** and **Weapon stats**. The game remembers your choices.
+The first page leads to **Survival options**, **Graphics**, **Online** and **General**, and during a match to **Weapon stats**. The game remembers your choices.
+
+Everything that changes how the game plays is off until you turn it on. **Restore defaults** brings a page back to that.
 
 Rows in amber need a restart. When you leave the page, the game asks whether to restart now. Say yes and it closes and opens again by itself.
 
@@ -27,26 +29,29 @@ Rows in amber need a restart. When you leave the page, the game asks whether to 
 | HD textures | Makes them on your PS5, from your own disc |
 | Aiming blur | Blurs what is out of focus |
 | Play with friends | Off: nothing is sent over the internet |
-| Everything unlocked | On: every Survival map and shop item from the start. Off: your own rank opens them, as in the original. Your real rank is kept either way |
 | Button pictures | PlayStation or Xbox |
 | FPS display | Shows the speed on the screen |
 | Back up saves | Keeps a second copy of your save outside the app. On unless you turn it off |
-| Black Ops 2 add-on | Shows **Not added** until you add your own Black Ops 2 disc. Then this row becomes **Ray Gun**. [How to add it](#black-ops-2-add-on) |
-| Ray Gun | Only with the add-on. Off unless you turn it on. Puts the Ray Gun in the Survival shop, under Handguns |
 
-**Survival options** can be changed in the middle of a match:
+**Survival options** count from the next match you start in the menus. With a friend, the host's choices count for both; health bars, teammate's money and gun stats are each player's own.
 
 | Setting | What it does |
 |---|---|
-| Time between rounds | 10 seconds to 3 minutes. 30 seconds as in the original. Both players can still press ready |
+| Time between waves | 10 seconds to 3 minutes. 30 seconds as in the original. Both players can still press ready |
 | Starting money | $0 to $50,000 |
 | Money earned | 1x to 5x, for kills and finished waves |
 | Time to revive | How long a downed player can be saved. Original: 2 minutes, and less each wave down to 30 seconds |
-| Friendly fire | On or off |
-| Perks held | How many perks each player can have, 4 unless you change it. Once full, no more can be bought |
-| More perks | [Black Ops 2's perks](#more-perks-and-armor) in the airdrop shop |
+| Friendly fire | On as in the original, explosives only, or off |
+| If one bleeds out | Original: the match ends. Or the other plays on, and who bled out is back with the next wave, with their guns or with the first ones. When both are down, the match ends |
+| Health bars | Your health under your armor, and your teammate's health and armor at the left |
+| Teammate's money | How much your teammate has |
+| Black Ops 2 add-on | Shows **Not added** until you add your own Black Ops 2 disc. Then this row becomes **Ray Gun**. [How to add it](#black-ops-2-add-on) |
+| Ray Gun | Only with the add-on. Puts the Ray Gun in the Survival shop, under Handguns |
 | Armor tiers | Body armor of 550 ($5,500) and 1000 points ($12,000) beside the 250 |
-| Gun stats in the shop | Each gun's numbers under its description |
+| More perks | [Black Ops 2's perks](#more-perks-and-armor) in the airdrop shop |
+| Perks held | How many perks each player can have: 1 as in the original, or more. Raise it to get the most from More perks. Once full, no more can be bought |
+| Gun stats in the shop | How each gun compares, beside the list |
+| Everything unlocked | Every Survival map and shop item from the start. Off: your own rank opens them, as in the original. Your real rank is kept either way |
 
 **Weapon stats** shows the damage, fire rate, range and reload of the guns you carry.
 
@@ -66,7 +71,7 @@ They are kept in `/data/mw3/hd-textures`, outside the app, so an update or a new
 
 ## More perks and armor
 
-More perks adds Black Ops 2's perks to the airdrop shop, as the game's own are: buy one, and a package with it is dropped. For the original shop, turn off **More perks** and **Armor tiers**.
+More perks adds Black Ops 2's perks to the airdrop shop, as the game's own are: buy one, and a package with it is dropped. Turn on **More perks** in **Survival options**, and raise **Perks held** to have more than one at a time.
 
 | Perk | Price | What it does |
 |---|---|---|
@@ -92,7 +97,7 @@ For people who also own Black Ops 2 on Xbox 360. It adds that game's **Ray Gun**
 
 1. Close the game. Copy your Black Ops 2 `.iso` to `/data/mw3/` on the PS5, or to a USB drive. It can lie next to the Modern Warfare 3 one.
 2. Open MW3 Recomp. It finds the disc and makes the Ray Gun from it, before the game starts. A message says when it was added.
-3. Open **PS5 Settings** and turn on **Ray Gun**. Say yes when the game asks to restart.
+3. Open **PS5 Settings**, **Survival options**, and turn on **Ray Gun**. Say yes when the game asks to restart.
 4. In Survival, buy it in the weapon shop under **Handguns** for $22,000.
 
 **Good to know**

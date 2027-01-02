@@ -12,6 +12,9 @@ files=[(f,A+f) for f in APP]+[('legal/'+f,R+'/'+f) for f in TEXT]+[('README.txt'
 data={n:open(p,'rb').read() for n,p in files}
 assert all(b[:4]==b'DDS ' for n,b in data.items() if n.endswith('.dds')) and data['sce_sys/icon0.png'][1:4]==b'PNG'
 assert json.loads(data['sce_sys/param.json'])['titleId']=='PPSA99134'
+n=[int(x) for x in (V.split('.')+['0'])[:3]]   # the same version in all three places, or two players of different releases are let in together
+assert json.loads(data['sce_sys/param.json'])['contentVersion']=='%02d.%03d.%03d'%(n[0]+1,n[1],n[2]), 'sce_sys/param.json has another version'
+assert 'kPortRelease = %d;'%(n[0]*10000+n[1]*100+n[2]) in open(R+'/src/port/runtime/port_release.h').read(), 'src/port/runtime/port_release.h has another version'
 assert not re.search(rb'PPC_FUNC_IMPL\(__imp__sub_[0-9A-F]{8}\)\s*\{',b''.join(data.values()))   # no converted code
 bad=[(n,m[0][:60]) for n,b in data.items() for m in re.finditer(rb'/Users/[A-Za-z]+|192\.168\.\d+\.\d+|[A-Za-z0-9._%+-]+@(?:gmail|icloud|outlook|yahoo)\.com|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{30,}',b)]
 bad=[x for x in bad if not (b'@' in x[1] and (x[0]=='kit/headers.pack' or x[0].startswith('legal/')))]   # authors named in open source files

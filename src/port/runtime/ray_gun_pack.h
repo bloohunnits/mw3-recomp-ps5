@@ -20,6 +20,8 @@ namespace ray_gun::pack
     bool Have();
     bool Again();                                       // reads the file again; the next Bring has it
     std::shared_ptr<const gpu::TextureData> Picture(uint32_t which);     // the metal's colour, relief, shine
+    constexpr uint32_t kSideWide = 300, kSideHigh = 152;                 // as the title's own
+    const std::vector<uint8_t>& Side();                                  // the gun from its left as the shop shows the others: RGBA, empty before Bring
 
     // Into the title's memory, once; what it borrows from the title (names' numbers, techniques, curves) each time anew. `pistol`: the
     // weapon the gun is made from, whose moves know every name it needs. False, and said in the log, when something is not as expected.

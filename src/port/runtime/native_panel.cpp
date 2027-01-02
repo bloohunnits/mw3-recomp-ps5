@@ -4,6 +4,7 @@
 #include "native_panel.h"
 #include "ray_gun_pack.h"
 #include "perk_icons.h"
+#include "weapon_stats.h"
 #include "env.h"
 #include "log.h"
 #include "kernel/kernel.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 #if defined(MW3_TITLE) && !defined(MW3_TITLE_MP) && defined(T_DATA_UiContext)
@@ -335,13 +337,14 @@ namespace
 
     // The page of settings. Its parts are those of the menu it is opened from: the ground, the line under the title, the bar of the chosen row
     // with its button, and the words of a row. That menu is not drawn while this one is open.
-    constexpr uint32_t kMaterial = 0xAC, kTextStyle = 0x120, kListRows = 18, kListWords = kListRows * 2 + 6, kListLines = 6, kMostGround = 12;
+    constexpr uint32_t kMaterial = 0xAC, kTextStyle = 0x120, kListRows = 18, kListWords = kListRows * 2 + 6, kListLines = 6, kMostGround = 12, kListFills = 12;
     constexpr char kListName[] = "popup_ps5_settings";
+    constexpr uint32_t kBarEmpty = 0x00000066, kBarFull = 0xC8D4B4F0, kBarBest = 0xFFC040FF;
     struct Parts { uint32_t ground = 0, title = 0, line = 0, bar = 0, glyph = 0, shadow = 0, words = 0; };
     native_panel::List g_listPage;
     bool g_listWant = false, g_listChanged = false;
     std::atomic<bool> g_listLost{ false }, g_listOpen{ false };
-    uint32_t g_listMenu = 0, g_listItems = 0, g_listText = 0, g_listGround = 0, g_listUnder = 0;
+    uint32_t g_listMenu = 0, g_listItems = 0, g_listText = 0, g_listGround = 0, g_listUnder = 0, g_listFills = 0;
 
     uint32_t Top(uint8_t* base)
     {
@@ -368,6 +371,18 @@ namespace
         }
         return p.ground && p.ground <= kMostGround && p.title && p.line && p.bar && p.glyph && p.shadow && p.words;
     }
+    uint32_t Plain(uint8_t* base)   // the title's material of one plain colour
+    {
+        static uint32_t was = 0;
+        if (was && !std::strcmp(WordsAt(base, Load(base, was)), "white")) return was;
+        for (uint32_t m = 0, menus = Load(base, T_DATA_UiContext + T_UI_MENU_COUNT); m < menus && m < kMostMenus; m++)
+        {
+            const uint32_t menu = Load(base, T_DATA_UiContext + T_UI_MENUS + m * 4), count = menu ? Load(base, menu + kCount) : 0;
+            for (uint32_t i = 0; i < count && count <= 400; i++)
+                if (const uint32_t item = Item(base, menu, i), material = Load(base, item + kMaterial); material && !std::strcmp(WordsAt(base, Load(base, material)), "white")) return was = material;
+        }
+        return 0;
+    }
     uint32_t From(uint8_t* base, Parts& p)   // the menu in front, or where that is the first screen, the Campaign's
     {
         if (const uint32_t top = Top(base); Find(base, top, p)) return top;
@@ -380,7 +395,7 @@ namespace
         Parts p;
         const uint32_t from = From(base, p);
         if (!from) return false;
-        constexpr uint32_t kMost = kMostGround + 1 + kListLines + 3 + kListWords;
+        constexpr uint32_t kMost = kMostGround + 1 + kListLines + 3 + kListWords + kListFills;
         static const uint32_t at = kernel::AllocateGuest(kMenuSize + kDataSize + 32 + kMost * (4 + kItemSize) + kListWords * kLetters);
         if (!at) return false;
         const uint32_t data = at + kMenuSize, name = data + kDataSize, list = name + 32, items = list + kMost * 4;
@@ -409,6 +424,10 @@ namespace
         for (uint32_t i = 1; i < kListWords; i++) add(p.words, true);
         for (uint32_t i = 0; i < kListWords; i++) { const uint32_t item = title + i * kItemSize; Store(base, item + kTextStatement, 0); Store(base, item + kText, g_listText + i * kLetters); }
         Store(base, at, data); Store(base, at + T_MENU_NAME, name); Store(base, at + kCount, count); Store(base, at + kItems, list);
+        // The bars: the first part of the ground is a plain colour.
+        g_listFills = items + count * kItemSize;
+        for (uint32_t i = 0; i < kListFills; i++) Store(base, add(p.line, true) + kMaterial, Plain(base));
+        Store(base, at + kCount, count);
         g_listMenu = at; g_listItems = items;
         return true;
     }
@@ -449,6 +468,16 @@ namespace
             say(row.value, 273.5f, y - 1.333f, 260, row.colour, false);
             if (row.group && line < kListLines) set(lines + line++ * kItemSize, -46.5f, y - 1.333f, 283.3f, 3.333f);
         }
+        for (uint32_t i = 0; i < kListFills; i++) Shown(base, g_listFills + i * kItemSize, false);
+        for (size_t i = 0; i < page.bars.size() && i < kListFills / 2; i++)
+        {
+            const float top = kFirst + float(i) * 24, part = std::clamp(page.bars[i].part, 0.02f, 1.0f);
+            const uint32_t empty = g_listFills + uint32_t(i) * 2 * kItemSize, full = empty + kItemSize;
+            say(page.bars[i].name, 273.5f, top - 1.333f, 120, 0xFFFFFFFF, false);
+            say(page.bars[i].value, 590, top - 1.333f, 130, 0xFFFFFFFF, false);
+            set(empty, 390, top + 4, 190, 9); Colour(base, empty + kFore, kBarEmpty);
+            set(full, 390, top + 4, 190 * part, 9); Colour(base, full + kFore, part >= 0.995f ? kBarBest : kBarFull);
+        }
         const float y = kFirst + float(page.chosen) * kStep;
         set(bar, -88, y, 325.333f, 17.333f);
         set(shadow, -88, y + 17.333f, 325.333f, 8.667f);
@@ -466,6 +495,82 @@ namespace
         }
         say("Back", 560, 387.5f, 138, 0xFFFFFFFF, true, false);
         say("@PLATFORM_BACK_BUTTON", 702, 386, 24, 0xFFFFFFFF, false);
+    }
+
+    // Beside a page of guns in Survival's shop: how the chosen one compares. Twins of that page's own parts, moved with its window, which
+    // slides in: 1 its ground, 7 and 8 its head with the shadow, 9 the title, 10 what it is.
+    constexpr uint32_t kBarRows = 5, kBarParts = 3 + 1 + kBarRows * 4;
+    void Bars(uint8_t* base)
+    {
+        struct Page { uint32_t memory = 0, menu = 0, list = 0; bool refused = false; };
+        static std::map<std::string, Page> pages;
+        const uint32_t top = Top(base);
+        const std::string name = top ? WordsAt(base, Load(base, top + T_MENU_NAME)) : "";
+        if (name.rfind("survival_armory_weapon_", 0)) return;
+        Page& page = pages[name];
+        if (page.refused) return;
+        if (page.menu != top || Load(base, top + kItems) != page.list)
+        {
+            const uint32_t count = Load(base, top + kCount), from = Load(base, top + kItems);
+            const auto is = [&](uint32_t i, const char* what) { const uint32_t m = Load(base, Item(base, top, i) + kMaterial); return m && !std::strcmp(WordsAt(base, Load(base, m)), what); };
+            if (count < 40 || count > 400 || !is(1, "white") || !is(7, "white") || !is(8, "navbar_selection_bar_shadow") || Load(base, Item(base, top, 9) + kFont) != 9 || Load(base, Item(base, top, 10) + kFont) != 3)
+            {
+                LOGW("menus: %s is not as expected, no bars", name.c_str());
+                page.refused = true;
+                return;
+            }
+            constexpr uint32_t kMost = 460 * 4 + kBarParts * (kItemSize + 32);
+            if (!page.memory && !(page.memory = kernel::AllocateGuest(kMost))) { page.refused = true; return; }
+            std::memset(base + page.memory, 0, kMost);
+            std::memcpy(base + page.memory, base + from, count * 4);
+            const uint32_t items = page.memory + 460 * 4, words = items + kBarParts * kItemSize;
+            for (uint32_t i = 0; i < kBarParts; i++)
+            {
+                const uint32_t item = items + i * kItemSize;
+                const uint32_t like = i == 0 ? 1 : i == 1 ? 7 : i == 2 ? 8 : i == 3 ? 9 : i < 4 + kBarRows * 2 ? 1 : 10;
+                std::memcpy(base + item, base + Item(base, top, like), kItemSize);
+                for (uint32_t h = 0; h < 9; h++) Store(base, item + kHandlers + h * 4, 0);
+                Store(base, item + kFloats, 0); Store(base, item + kVisible, 0); Store(base, item + kTextStatement, 0);
+                if (i == 3 || i >= 4 + kBarRows * 2) Store(base, item + kText, words + i * 32);
+                Shown(base, item, false);
+                Store(base, page.memory + (count + i) * 4, item);
+            }
+            Store(base, top + kItems, page.memory); Store(base, top + kCount, count + kBarParts);
+            page.menu = top; page.list = page.memory;
+            LOGI("menus: bars beside %s", name.c_str());
+        }
+        const uint32_t items = page.memory + 460 * 4, words = items + kBarParts * kItemSize;
+        const weapon_stats::Gun gun = weapon_stats::Chosen();
+        const auto real = [&](uint32_t at) { float v; const uint32_t u = Load(base, at); std::memcpy(&v, &u, 4); return v; };
+        const uint32_t window = Item(base, top, 1);
+        const float x = real(window + kRect) + real(window + kRect + 8) + 8, y = real(window + kRect + 4);
+        const auto set = [&](uint32_t i, float left, float down, float width, float height) {
+            const float at[4] = { x + left, y + down, width, height };
+            for (uint32_t k = 0; k < 4; k++) { Real(base, items + i * kItemSize + kRect + k * 4, at[k]); Real(base, items + i * kItemSize + kGiven + k * 4, at[k]); }
+            Shown(base, items + i * kItemSize, true);
+        };
+        const auto say = [&](uint32_t i, const std::string& text, float left, float down, float width, bool right) {
+            char* to = reinterpret_cast<char*>(base + words + i * 32);
+            const size_t n = std::min<size_t>(text.size(), 31);
+            std::memcpy(to, text.data(), n); to[n] = 0;
+            set(i, left, down, width, 20);
+            if (i != 3) Store(base, items + i * kItemSize + kAlign, right ? 10 : 8);
+        };
+        if (gun.bars.size() != kBarRows) { for (uint32_t i = 0; i < kBarParts; i++) Shown(base, items + i * kItemSize, false); return; }
+        constexpr float kWide = 236;
+        set(0, 0, 0, kWide, 24 + kBarRows * 20 + 8);
+        set(1, 0, 0, kWide, 24);
+        set(2, 0, 22, kWide, 9);
+        say(3, "GUN STATS", 8, 0, kWide - 16, false);
+        for (uint32_t i = 0; i < kBarRows; i++)
+        {
+            const float down = 29 + float(i) * 20, part = std::clamp(gun.bars[i].part, 0.02f, 1.0f);
+            const uint32_t empty = 4 + i * 2, label = 4 + kBarRows * 2 + i * 2;
+            set(empty, 84, down + 6, 76, 8); Colour(base, items + empty * kItemSize + kFore, kBarEmpty);
+            set(empty + 1, 84, down + 6, 76 * part, 8); Colour(base, items + (empty + 1) * kItemSize + kFore, part >= 0.995f ? kBarBest : kBarFull);
+            say(label, gun.bars[i].what, 8, down, 76, false);
+            say(label + 1, gun.bars[i].much, 164, down, 68, false);
+        }
     }
 
     void Write(uint8_t* base, const native_panel::Page& page)
@@ -603,6 +708,7 @@ void native_panel::Frame(PPCContext& ctx, uint8_t* base)
         }
     }
     ::Offer(base);
+    Bars(base);
     FrameList(ctx, base);
     if (!g_ready) return;
     Patch(base, friends, actions);

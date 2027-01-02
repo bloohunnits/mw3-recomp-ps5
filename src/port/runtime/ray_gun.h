@@ -26,6 +26,8 @@ namespace ray_gun
     // Asked for the gun, the title is asked for the pistol instead (its name, or 0), and the gun is made from the answer.
     uint32_t Pistol(uint8_t* base, uint32_t type, uint32_t name);
     uint32_t Gun(uint8_t* base, uint32_t pistol, const std::function<uint32_t(uint32_t type, uint32_t name)>& find);
+    bool Pictured(const uint8_t* base, uint32_t type, uint32_t name);      // its picture in the shop, a material
+    uint32_t Material(uint8_t* base, const std::function<uint32_t(uint32_t, uint32_t)>& find);
     bool Mine(uint8_t* base, uint32_t type, uint32_t name);
 
     // The two guns share their pictures' places. A draw of the Ray Gun's triangles has kMark put in the fetch constants' last dword, a bit

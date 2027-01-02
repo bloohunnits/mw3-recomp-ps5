@@ -3790,10 +3790,15 @@ index 0d74bbe..a1b1d88 100644
              const bool changed = latch.buttons != buttons ||
                  std::memcmp(latch.triggers, g_scriptTriggers[user], sizeof latch.triggers) != 0 ||
 diff --git a/runtime/kernel/kernel.h b/runtime/kernel/kernel.h
-index 6cbff4b..1bb1743 100644
+index 6cbff4b..10e2d08 100644
 --- a/runtime/kernel/kernel.h
 +++ b/runtime/kernel/kernel.h
-@@ -137,6 +137,7 @@ namespace kernel
+@@ -133,10 +133,12 @@ namespace kernel
+     // for the level's loading screen by; empty before the first. For a
+     // performance report (docs/perf-reports.md), which names the map and no file.
+     std::string LevelAsked();
++    void ProfilesKept(bool wait);      // once a frame: `wait` holds back what the title writes of a profile; without it, that is written
+     // Whether the player is in a game rather than in the menus or a lobby: a
      // session of the title's has started and not ended. A run that has made
      // no session (a campaign) plays from the first level it asks for on.
      bool Playing();
@@ -3830,6 +3835,56 @@ index eb3fe68..d655bcb 100644
                               reinterpret_cast<sockaddr*>(&from), &fromLength);
      if (got < 0) { t_lastError = LastHostError(); ctx.r3.u64 = uint32_t(-1); return; }
      std::memcpy(GuestPtr<char>(ctx.r5.u32), bounce.data(), size_t(got));
+diff --git a/runtime/kernel/profile.cpp b/runtime/kernel/profile.cpp
+index c95871e..0e4630b 100644
+--- a/runtime/kernel/profile.cpp
++++ b/runtime/kernel/profile.cpp
+@@ -30,6 +30,7 @@
+ #include <map>
+ #include <mutex>
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ using namespace kernel;
+@@ -74,8 +75,10 @@ namespace
+         std::map<uint32_t, Setting> settings;
+         fs::path file;
+         bool read = false;
++        bool late = false;      // has what is not in the file yet
+     };
+     std::mutex g_lock;
++    bool g_wait = false;
+     std::map<std::string, Profile> g_profiles;   // by file name
+ 
+     // The profile of whoever is at a controller, or null for nobody.
+@@ -302,6 +305,15 @@ PPC_FUNC(__imp__XamUserReadProfileSettings)
+     ctx.r3.u64 = X_ERROR_SUCCESS;
+ }
+ 
++void kernel::ProfilesKept(bool wait)
++{
++    std::lock_guard guard(g_lock);
++    g_wait = wait;
++    if (wait) return;
++    for (auto& [key, profile] : g_profiles)
++        if (std::exchange(profile.late, false)) { SaveLocked(profile); LOGK("profile: what waited is written to %s", profile.file.string().c_str()); }
++}
++
+ // (titleId, userIndex, settingCount, settings, overlapped)
+ PPC_FUNC(__imp__XamUserWriteProfileSettings)
+ {
+@@ -345,7 +357,9 @@ PPC_FUNC(__imp__XamUserWriteProfileSettings)
+         kept++;
+     }
+ 
+-    if (kept) SaveLocked(*profile);
++    // Writing it stops a PS5 for half a second, and the title does it every five minutes: in a wave it waits for the end of it.
++    if (kept && g_wait) profile->late = true;
++    else if (kept) { SaveLocked(*profile); profile->late = false; }
+     LOGK("profile: %u of %u settings written to %s", kept, settingCount,
+          profile->file.string().c_str());
+     CompleteOverlapped(overlapped, X_ERROR_SUCCESS);
 diff --git a/runtime/kernel/xam.cpp b/runtime/kernel/xam.cpp
 index b2b2676..c4f2539 100644
 --- a/runtime/kernel/xam.cpp
@@ -4148,7 +4203,7 @@ index 0297066..9359e90 100644
      gpu::Initialise();
      // The device is known now, and nothing of the title has run: the launcher
 diff --git a/runtime/mods.cpp b/runtime/mods.cpp
-index 5371ccd..77afe39 100644
+index 5371ccd..b2b4103 100644
 --- a/runtime/mods.cpp
 +++ b/runtime/mods.cpp
 @@ -25,6 +25,11 @@
@@ -4219,7 +4274,7 @@ index 5371ccd..77afe39 100644
      if (type == kScriptFile) DumpScript(ctx, base, asked);
      else DumpRawFile(ctx, base, asked);
      return 0;
-@@ -686,7 +710,56 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
+@@ -686,7 +710,67 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
  GUEST_HOOK(T_DB_FindXAssetHeader)
  {
      if (const uint32_t asset = ServeAsset(ctx, base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
@@ -4253,6 +4308,17 @@ index 5371ccd..77afe39 100644
 +        });
 +        if (made) { ctx.r3.u64 = made; return; }
 +    }
++    if (ray_gun::Pictured(base, type, name))
++    {
++        const uint32_t made = ray_gun::Material(base, [&](uint32_t type, uint32_t name) {
++            PPCContext own = ctx;
++            own.r1.u64 = (ctx.r1.u32 - 0x200) & ~0xFull;
++            own.r3.u64 = type; own.r4.u64 = name; own.r5.u64 = 1;
++            GUEST_ORIG(T_DB_FindXAssetHeader)(own, base);
++            return own.r3.u32;
++        });
++        if (made) { ctx.r3.u64 = made; return; }
++    }
 +    if (const uint32_t pistol = ray_gun::Pistol(base, type, name))
 +    {
 +        ctx.r4.u64 = pistol;
@@ -4276,7 +4342,7 @@ index 5371ccd..77afe39 100644
  }
  #else
  // Advanced Warfare's lookup is hooked in aw_update_language.cpp, which asks here first.
-@@ -708,6 +781,9 @@ GUEST_HOOK(T_DB_IsXAssetDefault)
+@@ -708,6 +792,9 @@ GUEST_HOOK(T_DB_IsXAssetDefault)
          const auto it = g_assets.find(type == kScriptFile ? "s:" + ScriptPath(asked) : "r:" + Lower(asked));
          if (it != g_assets.end() && it->second.served) { ctx.r3.u64 = 0; return; }
      }
@@ -4477,17 +4543,18 @@ index 447e93b..d6b5b17 100644
          std::string code_;                     // this copy's lobby's, once asked for
          online::lobby::Key codeKey_{};
 diff --git a/runtime/online/service.cpp b/runtime/online/service.cpp
-index b8d3799..c3cd5c1 100644
+index b8d3799..a3bb074 100644
 --- a/runtime/online/service.cpp
 +++ b/runtime/online/service.cpp
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,7 @@
  #include "service.h"
++#include "../port_release.h"
 +#include "../native_panel.h"
 +#include "direct.h"
  #include "arrival.h"
  #include "background_start.h"
  #include "copy_lock.h"
-@@ -10,10 +12,14 @@
+@@ -10,10 +13,14 @@
  #include "../env.h"
  #include "../kernel/kernel.h"
  #include "../log.h"
@@ -4502,7 +4569,7 @@ index b8d3799..c3cd5c1 100644
  #include <algorithm>
  #include <atomic>
  #include <chrono>
-@@ -30,6 +36,7 @@ namespace
+@@ -30,6 +37,7 @@ namespace
          std::unique_ptr<online::Service> (*make)();
      };
      constexpr Backend kLan[] = { { "lan", online::MakeLan }, { nullptr, nullptr } };
@@ -4510,7 +4577,7 @@ index b8d3799..c3cd5c1 100644
      constexpr Backend kServer[] = { { "server", online::MakeServer }, { nullptr, nullptr } };
      constexpr Backend kSteam[] = { { "steam", online::MakeSteam }, { "lan", online::MakeLan }, { nullptr, nullptr } };
      constexpr Backend kNone[] = { { nullptr, nullptr } };
-@@ -44,6 +51,8 @@ namespace
+@@ -44,6 +52,8 @@ namespace
          const char* network = env::Text("MW2_NETWORK");
          if (!network || !*network || std::strcmp(network, "none") == 0) return kNone;
          if (std::strcmp(network, "lan") == 0) return kLan;
@@ -4519,7 +4586,7 @@ index b8d3799..c3cd5c1 100644
          if (std::strcmp(network, "server") == 0) return kServer;
  #if defined(MW3_TITLE_MP) || defined(AW_TITLE_MP)
          LOGW("online: MW2_NETWORK=%s is none of none, lan, server; playing without a network", network);
-@@ -295,6 +304,7 @@ const online::StartInputs& online::Inputs()
+@@ -295,6 +305,7 @@ const online::StartInputs& online::Inputs()
          in.publicDns = env::Flag("MW2_SERVER_PUBLIC_DNS");
          if (const char* value = diag::Text("MW2_DEBUG_PUBLIC_DNS")) in.publicResolvers = value;
          if (const char* value = env::Text("MW2_NAME")) in.name = value;
@@ -4527,7 +4594,19 @@ index b8d3799..c3cd5c1 100644
          if (const char* value = env::Text("MW2_LAN_JOIN")) in.lanJoin = value;
          in.lanAccept = env::Flag("MW2_LAN_ACCEPT");
          const signin::Player first = signin::First();
-@@ -479,10 +489,52 @@ namespace
+@@ -420,7 +431,11 @@ std::string online::WhyNotLive()
+ 
+ uint32_t online::TitleId() { return T_TITLE_ID; }
+ 
++#if defined(MW3_TITLE) && !defined(MW3_TITLE_MP)
++uint32_t online::NetworkVersion() { return ((uint32_t(version::Network()) + kPortRelease) << 16) | T_PROTOCOL_LOW; }     // later ones are higher
++#else
+ uint32_t online::NetworkVersion() { return (uint32_t(version::Network()) << 16) | T_PROTOCOL_LOW; }
++#endif
+ 
+ online::social::Client& online::social::Get()
+ {
+@@ -479,10 +494,52 @@ namespace
      }
  }
  
@@ -5223,6 +5302,40 @@ index 0f5dee3..0d9097d 100644
  #define T_CL_ControllerOf       82135AA0
  #define T_Gamepad_Settings      8212E3C8
  // A map pack's animation trees and streamed files, as the multiplayer's
+diff --git a/runtime/unlock_switch.h b/runtime/unlock_switch.h
+index 838f22b..e730f99 100644
+--- a/runtime/unlock_switch.h
++++ b/runtime/unlock_switch.h
+@@ -2,11 +2,17 @@
+ // MW2_UNLOCK_ALL, the one switch of every title's "everything unlocked"
+ // (docs/unlocks.md): on unless it is set to "0". Unset and empty are on, so a
+ // player who never opened the settings has it, and the app writes "1" or "0".
++// Modern Warfare 3's campaign and Survival are the original game unless asked: there only "1" is on.
+ // MW2_TRACE_UNLOCKS=1 (diagnostics builds) logs what a title asks and what it
+ // would have answered, each question once: how a menu that still shows a
+ // padlock is traced to the check behind it.
+ #include "diagnostics.h"
+ #include "env.h"
++#include "title.h"
++
++#if defined(MW3_TITLE) && !defined(MW3_TITLE_MP) && !defined(AW_TITLE) && !defined(BO1_TITLE) && !defined(BO2_TITLE) && !defined(BO3_TITLE)
++#define MW3_PORT_OFF_UNLESS_ASKED 1
++#endif
+ 
+ #include <mutex>
+ #include <string>
+@@ -18,7 +24,11 @@ namespace unlock
+     {
+         static const bool on = [] {
+             const char* value = env::Text("MW2_UNLOCK_ALL");
++#if defined(MW3_PORT_OFF_UNLESS_ASKED)
++            return value && value[0] == '1' && value[1] == 0;
++#else
+             return !(value && value[0] == '0' && value[1] == 0);
++#endif
+         }();
+         return on;
+     }
 diff --git a/runtime/watchpoint.cpp b/runtime/watchpoint.cpp
 index 20ba80e..38cedc6 100644
 --- a/runtime/watchpoint.cpp

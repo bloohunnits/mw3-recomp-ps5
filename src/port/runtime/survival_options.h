@@ -12,11 +12,15 @@ struct PPCContext;
 // And the match stops while both players have the pause menu open.
 namespace survival
 {
-    struct Options { int between = 30, money = 0, earn = 1, down = 0, hurt = 1, held = 4, perks = 1, armor = 1; bool operator==(const Options&) const = default; };
+    struct Options { int between = 30, money = 0, earn = 1, down = 0, hurt = 1, held = 1, perks = 0, armor = 0, last = 0, health = 0, purse = 0; bool operator==(const Options&) const = default; };
 
     // The player's own, from the settings page: a match has those of when it began.
     void Set(const char* name, int value);
     bool Mine(const char* name);
+    bool Own(const char* name);                 // of those, what each player sees by their own choice
+
+    // A wave is being fought (never for long after a match is gone). What would stop the picture, such as writing a save, waits for its end.
+    bool Fighting();
 
     void LevelLoads();                          // chooses this match's
     std::string_view Script();                  // the port's script for them, empty when nothing needs one

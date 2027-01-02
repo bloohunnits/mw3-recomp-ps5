@@ -63,6 +63,8 @@ namespace
     {
         // The yellow is for each word, as the title has it, or it ends with the line.
         if (key == kLimit) return "Airdropped perk packages. ^3You ^3can ^3hold ^3" + std::to_string(g_match.held) + " ^3perks. ^3Once ^3full, ^3no ^3more ^3can ^3be ^3bought.";
+        if (key == "PORT_TEAM_OUT") return "You bled out. You are back when the wave ends.";
+        if (key == "PORT_TEAM_LAST") return "Your teammate bled out. Finish the wave to bring them back.";
         for (const auto& item : kSame)
         {
             if (key == item.key) return item.name;
@@ -337,9 +339,10 @@ void shop_more::Found(uint8_t* base, uint32_t type, uint32_t name, uint32_t asse
     else if (type == kPage && asked == "survival_armory_airsupport_perks") Grow(base, asset, "PERKS_POPUP", 7, 10008, 10009, more(true));
 }
 
+bool shop_more::Blast(uint32_t means) { return (means >= 4 && means <= 7) || means == 14; }
 int shop_more::Damage(int much, uint32_t means, uint32_t hit, uint32_t by, bool self)
 {
-    const bool bullet = (means >= 1 && means <= 3) || means == 9, blast = (means >= 4 && means <= 7) || means == 14;
+    const bool bullet = (means >= 1 && means <= 3) || means == 9, blast = Blast(means);
     if (much <= 0) return much;
     if (hit & kBlast)
     {
@@ -1072,5 +1075,6 @@ std::string shop_more::Functions() { return {}; }
 uint32_t shop_more::Text(uint8_t*, uint32_t, uint32_t) { return 0; }
 bool shop_more::Mine(const uint8_t*, uint32_t, uint32_t) { return false; }
 void shop_more::Found(uint8_t*, uint32_t, uint32_t, uint32_t) {}
+bool shop_more::Blast(uint32_t) { return false; }
 int shop_more::Damage(int much, uint32_t, uint32_t, uint32_t, bool) { return much; }
 #endif

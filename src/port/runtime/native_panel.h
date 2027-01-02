@@ -30,7 +30,8 @@ namespace native_panel
     bool InMenus();                     // the title is at its Special Ops menus, in no game and no question of its own
     // The settings, as the title's Options page is: a list down the left with the title's bar on one row, and what each is set to beside it.
     struct ListRow { std::string name, value; uint32_t colour = 0xFFFFFFFF; bool group = false; };   // group: a line above it
-    struct List { std::string title; std::vector<ListRow> rows; int chosen = 0; std::string about; uint32_t aboutColour = 0xFFFFFFFF; };
+    struct ListBar { std::string name, value; float part; };               // beside the rows, in place of their values: how much of the whole
+    struct List { std::string title; std::vector<ListRow> rows; std::vector<ListBar> bars; int chosen = 0; std::string about; uint32_t aboutColour = 0xFFFFFFFF; };
     bool ListReady(unsigned char* base);   // the menu in front has the parts for it, or a page of it is open
     void ShowList(List list);
     void HideList();

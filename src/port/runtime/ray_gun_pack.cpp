@@ -118,6 +118,84 @@ namespace
 bool ray_gun::pack::Have() { return ThePack() != nullptr; }
 std::shared_ptr<const gpu::TextureData> ray_gun::pack::Picture(uint32_t which) { return which < 3 && ThePack() ? ThePack()->pictures[which] : nullptr; }
 
+// Drawn here, from the pack's own points and colours, four times as large and made smaller after. The gun points along x, z is up.
+static std::vector<uint8_t> DrawSide(const Pack* pack, uint32_t wide, uint32_t high)
+{
+    const auto it = pack ? pack->things.find("0:world") : decltype(pack->things.find(""))();
+    if (!pack || it == pack->things.end() || wide < 16 || high < 16 || wide > 512 || high > 512) return {};
+    const auto u32 = [](const std::vector<uint8_t>& b, size_t at) { uint32_t x = 0; if (at + 4 <= b.size()) std::memcpy(&x, &b[at], 4); return __builtin_bswap32(x); };
+    const auto u16 = [](const std::vector<uint8_t>& b, size_t at) { uint16_t x = 0; if (at + 2 <= b.size()) std::memcpy(&x, &b[at], 2); return __builtin_bswap16(x); };
+    const auto half = [](uint16_t h) { const int e = h >> 10 & 31; const float m = float(h & 1023) / 1024; return (h & 0x8000 ? -1.0f : 1.0f) * (e ? std::ldexp(1 + m, e - 15) : std::ldexp(m, -14)); };
+    const size_t from = it->second, points = u32(pack->records, from), faces = u32(pack->records, from + 4), at = u32(pack->records, from + 20), list = u32(pack->records, from + 24);
+    const float scale = std::bit_cast<float>(u32(pack->records, from + 8));
+    const gpu::TextureData& skin = *pack->pictures[0];
+    if (!points || points > 65536 || faces > 65536 || at + points * 20 > pack->chips.size() || list + faces * 6 > pack->chips.size()) return {};
+    struct P { float x, y, z, u, v; };
+    std::vector<P> p(points);
+    const float cy = std::cos(-0.3f), sy = std::sin(-0.3f), cp = std::cos(0.13f), sp = std::sin(0.13f);
+    float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
+    for (size_t i = 0; i < points; i++)
+    {
+        float c[3];
+        for (size_t k = 0; k < 3; k++) c[k] = float(int16_t(u16(pack->chips, at + i * 20 + k * 2))) * scale;
+        const float x = c[0] * cy - c[1] * sy, y = c[0] * sy + c[1] * cy;
+        p[i] = { -x, y * sp - c[2] * cp, c[2] * sp + y * cp, half(u16(pack->chips, at + i * 20 + 16)), half(u16(pack->chips, at + i * 20 + 18)) };
+        lo[0] = std::min(lo[0], p[i].x); hi[0] = std::max(hi[0], p[i].x); lo[1] = std::min(lo[1], p[i].y); hi[1] = std::max(hi[1], p[i].y);
+    }
+    constexpr uint32_t kFiner = 4;
+    const int w = int(wide * kFiner), h = int(high * kFiner);
+    const float by = std::min(float(w) * 0.94f / (hi[0] - lo[0]), float(h) * 0.94f / (hi[1] - lo[1]));
+    for (P& q : p) { q.x = (q.x - (lo[0] + hi[0]) / 2) * by + float(w) / 2; q.y = (q.y - (lo[1] + hi[1]) / 2) * by + float(h) / 2; q.z *= by; }
+    std::vector<float> deep(size_t(w) * h, 1e9f);
+    std::vector<uint8_t> large(size_t(w) * h * 4);
+    for (size_t f = 0; f < faces; f++)
+    {
+        const uint32_t n[3] = { u16(pack->chips, list + f * 6), u16(pack->chips, list + f * 6 + 2), u16(pack->chips, list + f * 6 + 4) };
+        if (n[0] >= points || n[1] >= points || n[2] >= points) continue;
+        const P &a = p[n[0]], &b = p[n[1]], &c = p[n[2]];
+        const float whole = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+        if (std::abs(whole) < 1e-6f) continue;
+        float nx = (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y), ny = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z), nz = whole;
+        const float long_ = std::sqrt(nx * nx + ny * ny + nz * nz) * (nz > 0 ? -1.0f : 1.0f);
+        const float light = 0.62f + 0.85f * std::max(0.0f, (nx * -0.35f + ny * -0.75f + nz * -0.55f) / long_);
+        const int x0 = std::max(0, int(std::min({ a.x, b.x, c.x }))), x1 = std::min(w - 1, int(std::max({ a.x, b.x, c.x })) + 1);
+        const int y0 = std::max(0, int(std::min({ a.y, b.y, c.y }))), y1 = std::min(h - 1, int(std::max({ a.y, b.y, c.y })) + 1);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                const float px = float(x) + 0.5f - a.x, py = float(y) + 0.5f - a.y;
+                const float kb = (px * (c.y - a.y) - (c.x - a.x) * py) / whole, kc = ((b.x - a.x) * py - px * (b.y - a.y)) / whole, ka = 1 - kb - kc;
+                if (ka < 0 || kb < 0 || kc < 0) continue;
+                const float z = ka * a.z + kb * b.z + kc * c.z;
+                const size_t to = size_t(y) * w + x;
+                if (z >= deep[to]) continue;
+                deep[to] = z;
+                float u = ka * a.u + kb * b.u + kc * c.u, v = ka * a.v + kb * b.v + kc * c.v;
+                u -= std::floor(u); v -= std::floor(v);
+                const size_t texel = (std::min<size_t>(size_t(v * float(skin.height)), skin.height - 1) * skin.width + std::min<size_t>(size_t(u * float(skin.width)), skin.width - 1)) * 4;
+                for (size_t k = 0; k < 3; k++) large[to * 4 + k] = uint8_t(std::min(255.0f, float(skin.bytes[texel + k]) * light));
+                large[to * 4 + 3] = 255;
+            }
+    }
+    std::vector<uint8_t> out(size_t(wide) * high * 4);
+    for (uint32_t y = 0; y < high; y++)
+        for (uint32_t x = 0; x < wide; x++)
+        {
+            uint32_t sum[3] = {}, full = 0;
+            for (uint32_t i = 0; i < kFiner * kFiner; i++)
+            {
+                const uint8_t* q = &large[(size_t(y * kFiner + i / kFiner) * w + x * kFiner + i % kFiner) * 4];
+                if (q[3]) { full++; for (size_t k = 0; k < 3; k++) sum[k] += q[k]; }
+            }
+            for (size_t k = 0; k < 3; k++) out[(size_t(y) * wide + x) * 4 + k] = uint8_t(full ? sum[k] / full : 0);
+            out[(size_t(y) * wide + x) * 4 + 3] = uint8_t(full * 255 / (kFiner * kFiner));
+        }
+    return out;
+}
+
+static std::vector<uint8_t> g_side;
+const std::vector<uint8_t>& ray_gun::pack::Side() { return g_side; }
+
 bool ray_gun::pack::Faces(uint32_t indices)
 {
     for (const auto& one : g_faces)
@@ -356,6 +434,7 @@ bool ray_gun::pack::Bring(uint8_t* base, uint32_t pistol, const Find& find)
         if (!records || !chips) return fail("no memory");
         std::memcpy(base + records, pack->records.data(), pack->records.size());
         std::memcpy(base + chips, pack->chips.data(), pack->chips.size());
+        g_side = DrawSide(pack, kSideWide, kSideHigh);      // while its points are at hand
         std::vector<uint8_t>().swap(pack->chips);
         for (const Fix& f : pack->fixes)
             if (f.kind == kRecords)

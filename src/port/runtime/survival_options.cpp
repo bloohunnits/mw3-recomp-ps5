@@ -10,6 +10,7 @@
 #include "log.h"
 #include "online/direct.h"
 #include "shop_more.h"
+#include "survival_team.h"
 #include "weapon_stats.h"
 
 #include <algorithm>
@@ -28,13 +29,17 @@ namespace
         { "MW2_SURVIVAL_MONEY", &Options::money, { 0, 1000, 2500, 5000, 10000, 25000, 50000, 0 } },
         { "MW2_SURVIVAL_EARN", &Options::earn, { 1, 2, 3, 5, 1, 1, 1, 1 } },
         { "MW2_SURVIVAL_DOWN", &Options::down, { 0, 30, 60, 120, 180, 240, 0, 0 } },
-        { "MW2_SURVIVAL_HURT", &Options::hurt, { 1, 0, 1, 1, 1, 1, 1, 1 } },
+        { "MW2_SURVIVAL_HURT", &Options::hurt, { 1, 0, 2, 1, 1, 1, 1, 1 } },
         { "MW2_SURVIVAL_PERKS", &Options::held, { 4, 1, 2, 3, 5, 6, 8, 11 } },
         { "MW2_SURVIVAL_MORE_PERKS", &Options::perks, { 1, 0, 1, 1, 1, 1, 1, 1 }, 1 },
         { "MW2_SURVIVAL_ARMOR", &Options::armor, { 1, 0, 1, 1, 1, 1, 1, 1 }, 1 },
+        { "MW2_SURVIVAL_LAST", &Options::last, { 0, 1, 2, 0, 0, 0, 0, 0 }, 2 },
+        { "MW2_SURVIVAL_HEALTH", &Options::health, { 0, 1, 2, 0, 0, 0, 0, 0 }, 2 },
+        { "MW2_SURVIVAL_PURSE", &Options::purse, { 0, 1, 0, 0, 0, 0, 0, 0 }, 1 },
     };
     std::mutex g_lock;
     Options g_mine, g_match;
+    survival_team::Sees g_sees[2];              // the host and the guest
 
     // The first five in the low 15 bits and 1 above them, the later ones from there.
     uint32_t Pack(const Options& o)
@@ -80,6 +85,8 @@ bool survival::Mine(const char* name)
     return std::any_of(std::begin(kFields), std::end(kFields), [&](const Field& f) { return !std::strcmp(f.name, name); });
 }
 
+bool survival::Own(const char* name) { return !std::strcmp(name, "MW2_SURVIVAL_HEALTH") || !std::strcmp(name, "MW2_SURVIVAL_PURSE"); }
+
 void survival::LevelLoads()
 {
     bool host = false;
@@ -87,9 +94,13 @@ void survival::LevelLoads()
     const uint32_t theirs = friendId ? online::direct::OptionsOf(friendId) : 0;
     std::lock_guard held(g_lock);
     g_match = !friendId ? g_mine : !theirs ? Options{} : host ? g_mine : Unpack(theirs);
+    const auto sees = [](const Options& o) { return survival_team::Sees{ o.health, o.purse != 0 }; };
+    const Options guest = friendId && theirs ? host ? Unpack(theirs) : g_mine : Options{};
+    g_sees[0] = sees(g_match);
+    g_sees[1] = sees(guest);
     shop_more::For({ g_match.armor != 0, g_match.perks != 0, g_match.held });
     LOGI("survival: %s: %d s between rounds, %d money, x%d earned, %d s down, friends %s, %d perks held, %s perks, %s armor", !friendId ? "alone" : !theirs ? "with someone whose options are not known" : host ? "as the host" : "the host's",
-         g_match.between, g_match.money, g_match.earn, g_match.down, g_match.hurt ? "can be hurt" : "cannot be hurt",
+         g_match.between, g_match.money, g_match.earn, g_match.down, g_match.hurt == 2 ? "hurt by explosives" : g_match.hurt ? "can be hurt" : "cannot be hurt",
          g_match.held, g_match.perks ? "more" : "the title's", g_match.armor ? "more" : "the title's");
 }
 
@@ -114,7 +125,7 @@ std::string_view survival::Script()
     std::lock_guard held(g_lock);
     if (kernel::LevelAsked().find("so_survival") == std::string::npos) return {};
     const auto number = [](int n) { return std::to_string(n); };
-    text = "main()\n{\n    if ( !issubstr( getdvar( \"mapname\" ), \"so_survival\" ) )\n        return;\n\n" + shop_more::Main() + R"(}
+    text = "main()\n{\n    if ( !issubstr( getdvar( \"mapname\" ), \"so_survival\" ) )\n        return;\n\n" + shop_more::Main() + survival_team::Main(g_match.last) + R"(}
 
 init()
 {
@@ -122,6 +133,7 @@ init()
         return;
 
     level thread begin();
+    level thread fought();
 }
 
 begin()
@@ -138,7 +150,25 @@ begin()
     while ( !isdefined( level.armory ) || !isdefined( level.ks ) || !isdefined( level.ks.killstreaktypes ) || !isdefined( level.ks.killstreaktypes["specialty_stalker"] ) )
         wait 0.05;
 
-)" + shop_more::Begin() + R"(}
+)" + shop_more::Begin() + survival_team::Begin(g_match.last, g_sees[0], g_sees[1]) + R"(}
+
+// Counts on while a wave is being fought (Fighting).
+fought()
+{
+    level endon( "special_op_terminated" );
+    count = 0;
+
+    for (;;)
+    {
+        wait 1;
+
+        if ( isdefined( level.survival_wave_intermission ) && level.survival_wave_intermission )
+            continue;
+
+        count++;
+        setdvar( "port_fought", count );
+    }
+}
 
 // What each carries, for the page that tells of it (weapon_stats.cpp).
 guns( where )
@@ -207,11 +237,11 @@ down()
     }
 }
 )";
-    text += shop_more::Functions();
+    text += shop_more::Functions() + survival_team::Functions();
     return text;
 }
 
-// Friendly fire off: a player's hit on the other is no hit. (The title's own scale for it, g_friendlyfireDamageScale, leaves 1 of any hit.)
+// Friendly fire off: a player's hit on the other is no hit; for explosives only, one of a grenade, a rocket or a charge still is. (The title's own scale for it, g_friendlyfireDamageScale, leaves 1 of any hit.)
 // What our own scripts do (the Ray Gun's ball and blast, Electric Cherry: the player both by what and by whom, no means) is the same wherever it lands.
 static thread_local bool t_whole = false;
 GUEST_HOOK(T_HitPlaceFactor)
@@ -222,7 +252,7 @@ GUEST_HOOK(T_HitPlaceFactor)
 GUEST_HOOK(T_G_Damage)
 {
     const auto player = [&](uint32_t at) { return at && PPC_LOAD_U32(at + 268); };
-    if (!g_match.hurt && ctx.r3.u32 != ctx.r5.u32 && player(ctx.r3.u32) && player(ctx.r5.u32)) { ctx.r3.u64 = 0; return; }
+    if (g_match.hurt != 1 && ctx.r3.u32 != ctx.r5.u32 && player(ctx.r3.u32) && player(ctx.r5.u32) && !(g_match.hurt == 2 && shop_more::Blast(ctx.r10.u32))) { ctx.r3.u64 = 0; return; }
     const auto perks = [&](uint32_t at) { return player(at) ? uint32_t(PPC_LOAD_U32(PPC_LOAD_U32(at + 268) + T_PLAYER_PERKS)) : 0u; };
     const int much = shop_more::Damage(ctx.r8.s32, ctx.r10.u32, perks(ctx.r3.u32), player(ctx.r3.u32) ? 0 : perks(ctx.r5.u32), ctx.r3.u32 == ctx.r5.u32);
     static const bool trace = env::Flag("MW2_TRACE_HITS");
@@ -251,11 +281,35 @@ GUEST_HOOK(T_MatchStepUnderWay)
 // itself. The guest's copy waits inside a frame for the host's next, and its menu with it, so the guest stops first, while the host's
 // still come, and the host when the guest says so, which it does once its own frames have come round for a while without a wait; the few frames between are kept (the title has room for 20) and played when they go
 // on. The menu alone counts, not the shop, whose purchases need the match.
+static std::atomic<int64_t> g_fought{ 0 };      // when the script's count last went on
+static int64_t Milliseconds() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+bool survival::Fighting() { const int64_t at = g_fought.load(std::memory_order_relaxed); return at && Milliseconds() - at < 3000; }
+static void LookIfFought(uint8_t* base)
+{
+    static uint32_t frames = 0, found = 0;
+    static std::string was;
+    if (frames++ % 20) return;
+    const auto text = [&](uint32_t at) { return at >= 0x82000000u && at < 0xD0000000u ? reinterpret_cast<const char*>(base + at) : ""; };
+    const auto is = [&](uint32_t at) { return !std::strcmp(text(PPC_LOAD_U32(at)), "port_fought"); };
+    if (!found || !is(found))
+    {
+        found = 0;
+        if (frames % 200 != 1) return;
+        for (uint32_t i = 0; i < 4096 && !found; i++) if (is(T_DATA_Dvars + i * 0x44)) found = T_DATA_Dvars + i * 0x44;
+        if (!found) return;
+    }
+    const std::string now = text(PPC_LOAD_U32(found + 8));
+    if (now != was && !was.empty()) g_fought = Milliseconds();
+    was = now;
+}
+
 void survival::Frame(PPCContext& ctx, uint8_t* base)
 {
     static const bool off = env::Text("MW2_PAUSE_BOTH") && !env::Flag("MW2_PAUSE_BOTH");
     static std::chrono::steady_clock::time_point since{};
     static int rounds = 0;
+    LookIfFought(base);
+    kernel::ProfilesKept(Fighting());
     const bool menu = safe_area::Paused(base);
     if (bool mine = true; menu) { const bool alone = !kernel::MatchedWith(mine); weapon_stats::Frame(ctx, base, true, alone || mine ? 0 : 1); }
     else weapon_stats::Frame(ctx, base, false, 0);
@@ -285,6 +339,8 @@ void survival::Frame(PPCContext& ctx, uint8_t* base)
 #else
 void survival::Set(const char*, int) {}
 bool survival::Mine(const char*) { return false; }
+bool survival::Own(const char*) { return false; }
+bool survival::Fighting() { return false; }
 void survival::LevelLoads() {}
 std::string_view survival::Script() { return {}; }
 void survival::Stock(const std::string&, uint8_t*, uint32_t) {}

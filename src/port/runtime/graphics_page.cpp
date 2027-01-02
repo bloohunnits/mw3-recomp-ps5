@@ -71,38 +71,7 @@ namespace
     }
 
     Row g_rows[] = {
-        { "MW2_SCALE", "Resolution", "How finely the world is drawn",
-          { { 1, "720p (original)" }, { 2, "1440p" }, { 3, "4K" }, { 4, "Above 4K" } }, nullptr, 0, 0, 0, 1, 2 },
-        { "MW2_MSAA", "Edge smoothing", "Jagged edges of walls, wires and people",
-          { { 0, "Original" }, { 4, "4x" }, { 8, "8x" } }, nullptr, 0, 0, 0, 0, 2 },
-        { "MW2_FXAA", "Extra smoothing", "Smooths what is left, a little softer",
-          { { 0, "Off" }, { 1, "On" } }, Smooth, 0, 0, 0, 0, 2 },
-        { "MW2_SHARPEN", "Sharpening", "Crisper detail; high values add grain",
-          { { 0, "Off" }, { 15, "Light" }, { 30, "Medium" }, { 50, "Strong" }, { 75, "Very strong" } }, Sharpen, 0, 0, 0, 0, 2 },
-        { "MW2_SHADOW_SCALE", "Shadow detail", "How finely shadows are drawn",
-          { { 1, "Original" }, { 2, "2x" }, { 3, "3x" }, { 4, "4x" } }, nullptr, 0, 0, 0, 1, 2 },
-        { "MW2_SMOOTH_SHADOWS", "Smooth shadow edges", "Removes the dots along shadow edges",
-          { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 0, 2 },
-        { "MW2_ANISOTROPY", "Texture filtering", "Ground and walls seen at a slant",
-          { { 1, "Original" }, { 4, "4x" }, { 8, "8x" }, { 16, "16x" } }, nullptr, 0, 0, 0, 1, 2 },
-        { "MW2_DOF", "Aiming blur", "Blurs what is out of focus",
-          { { 0, "Off" }, { 1, "On (original)" } }, [](int v) { live::SetDepthOfField(v != 0); }, 0, 0, 0, 1, 2 },
-        { "MW2_ONLINE", "Play with friends", "Straight to people who have your code; off, nothing is sent",
-          { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
-        { "MW2_FRIENDS_FINDER", "Friend finder", "Gets past strict routers with a public address book",
-          { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
-        { "MW2_UNLOCK_ALL", "Everything unlocked", "All maps and shop items; friends need the same",
-          { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },
-        { "MW2_RAY_GUN", "Ray Gun", "In the Survival shop, under Handguns; both players need it",      // without the add-on, the row tells of it (Load)
-          { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 0 },
-        { "MW2_BUTTONS", "Button pictures", "The buttons the game shows in its menus and hints",
-          { { 0, "Xbox (original)" }, { 1, "PlayStation" } }, nullptr, 0, 0, 0, 0 },
-        { "MW2_SHOW_FPS", "FPS display", "Frame rate and timings on the screen",
-          { { 0, "Off" }, { 1, "On" } }, [](int v) { perf_overlay::Set(v != 0); }, 0, 0, 0, 0 },
-#if MW3_KEEPS_SAVES
-        { "MW2_SAVE_BACKUP", "Back up saves", "A copy outside the app, put back by itself after a reinstall",
-          { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },       // the app's start reads it from the file (ps5/save_keeper.h)
-#endif
+        // Survival options: the match, the two players, the shop, and what is open
         { "MW2_SURVIVAL_BETWEEN", "Time between waves", "How long before the next wave; both can still press ready",
           { { 10, "10 seconds" }, { 15, "15 seconds" }, { 30, "30 seconds (original)" }, { 45, "45 seconds" }, { 60, "1 minute" }, { 90, "1 minute 30" }, { 120, "2 minutes" }, { 180, "3 minutes" } },
           [](int v) { survival::Set("MW2_SURVIVAL_BETWEEN", v); }, 0, 0, 0, 30, 1 },
@@ -114,40 +83,90 @@ namespace
         { "MW2_SURVIVAL_DOWN", "Time to revive", "Originally 2 minutes, and less each wave down to 30 seconds",
           { { 0, "Original" }, { 30, "30 seconds" }, { 60, "1 minute" }, { 120, "2 minutes" }, { 180, "3 minutes" }, { 240, "4 minutes" } },
           [](int v) { survival::Set("MW2_SURVIVAL_DOWN", v); }, 0, 0, 0, 0, 1 },
-        { "MW2_SURVIVAL_HURT", "Friendly fire", "Whether your shots hurt your teammate",
-          { { 0, "Off" }, { 1, "On (original)" } }, [](int v) { survival::Set("MW2_SURVIVAL_HURT", v); }, 0, 0, 0, 1, 1 },
-        { "MW2_SURVIVAL_PERKS", "Perks held", "How many perks each player can have; once full, no more can be bought",
-          { { 1, "1 (original)" }, { 2, "2" }, { 3, "3" }, { 4, "4" }, { 5, "5" }, { 6, "6" }, { 8, "8" }, { 11, "All" } }, [](int v) { survival::Set("MW2_SURVIVAL_PERKS", v); }, 0, 0, 0, 4, 1 },
-        { "MW2_SURVIVAL_MORE_PERKS", "More perks", "Black Ops 2's perks as airdrops, at its prices",
-          { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { survival::Set("MW2_SURVIVAL_MORE_PERKS", v); }, 0, 0, 0, 1, 1 },
+        { "MW2_SURVIVAL_HURT", "Friendly fire", "Whether your bullets and explosives hurt your teammate",
+          { { 0, "Off" }, { 2, "Explosives only" }, { 1, "On (original)" } }, [](int v) { survival::Set("MW2_SURVIVAL_HURT", v); }, 0, 0, 0, 1, 1 },
+        { "MW2_SURVIVAL_LAST", "If one bleeds out", "The other can finish the wave; it ends when both are down",
+          { { 0, "Match ends (original)" }, { 1, "Back next wave" }, { 2, "Back with first guns" } }, [](int v) { survival::Set("MW2_SURVIVAL_LAST", v); }, 0, 0, 0, 0, 1 },
+        { "MW2_SURVIVAL_HEALTH", "Health bars", "Your health under your armor; your teammate's at the left",
+          { { 0, "Off (original)" }, { 1, "Yours" }, { 2, "Both players" } }, [](int v) { survival::Set("MW2_SURVIVAL_HEALTH", v); }, 0, 0, 0, 0, 1 },
+        { "MW2_SURVIVAL_PURSE", "Teammate's money", "How much your teammate has, at the left",
+          { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { survival::Set("MW2_SURVIVAL_PURSE", v); }, 0, 0, 0, 0, 1 },
+        { "MW2_RAY_GUN", "Ray Gun", "In the Survival shop, under Handguns; both players need it",      // without the add-on, the row tells of it (Load)
+          { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 0, 1 },
         { "MW2_SURVIVAL_ARMOR", "Armor tiers", "Body armor of 550 and 1000 points beside the 250",
-          { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { survival::Set("MW2_SURVIVAL_ARMOR", v); }, 0, 0, 0, 1, 1 },
-        { "MW2_WEAPON_STATS", "Gun stats in the shop", "Each gun's numbers under its description",
-          { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { weapon_stats::Show(v != 0); }, 0, 0, 0, 1, 1 },
+          { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { survival::Set("MW2_SURVIVAL_ARMOR", v); }, 0, 0, 0, 0, 1 },
+        { "MW2_SURVIVAL_MORE_PERKS", "More perks", "Black Ops 2's perks as airdrops, at its prices",
+          { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { survival::Set("MW2_SURVIVAL_MORE_PERKS", v); }, 0, 0, 0, 0, 1 },
+        { "MW2_SURVIVAL_PERKS", "Perks held", "Perks each player can have; once full, no more can be bought",
+          { { 1, "1 (original)" }, { 2, "2" }, { 3, "3" }, { 4, "4" }, { 5, "5" }, { 6, "6" }, { 8, "8" }, { 11, "All" } }, [](int v) { survival::Set("MW2_SURVIVAL_PERKS", v); }, 0, 0, 0, 1, 1 },
+        { "MW2_WEAPON_STATS", "Gun stats in the shop", "Bars beside each gun: how it compares with the shop's best",
+          { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { weapon_stats::Show(v != 0); }, 0, 0, 0, 0, 1 },
+        { "MW2_UNLOCK_ALL", "Everything unlocked", "All maps and shop items; friends need the same",
+          { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 0, 1 },
+        // Graphics: how fine, the textures, edges, shadows, and the blur
+        { "MW2_SCALE", "Resolution", "How finely the world is drawn",
+          { { 1, "720p (original)" }, { 2, "1440p" }, { 3, "4K" }, { 4, "Above 4K" } }, nullptr, 0, 0, 0, 1, 2 },
         { "MW2_HD_TEXTURES", "Textures", "Sharper walls, ground, metal and clothes",
           { { 0, "Original" }, { 1, "HD" } }, [](int v) { gpu::hd::Show(v != 0); }, 0, 0, 0, 0, 2 },
         // Not a setting but a job (src/hd_maker): never kept in the file. Load says how far it is.
         { kMake, "HD textures", "", { { 0, "Not made" }, { 1, "Make them now" } }, nullptr, 0, 0, 0, 0, 2 },
+        { "MW2_MSAA", "Edge smoothing", "Jagged edges of walls, wires and people",
+          { { 0, "Original" }, { 4, "4x" }, { 8, "8x" } }, nullptr, 0, 0, 0, 0, 2 },
+        { "MW2_FXAA", "Extra smoothing", "Smooths what is left, a little softer",
+          { { 0, "Off" }, { 1, "On" } }, Smooth, 0, 0, 0, 0, 2 },
+        { "MW2_SHARPEN", "Sharpening", "Crisper detail; high values add grain",
+          { { 0, "Off" }, { 15, "Light" }, { 30, "Medium" }, { 50, "Strong" }, { 75, "Very strong" } }, Sharpen, 0, 0, 0, 0, 2 },
+        { "MW2_ANISOTROPY", "Texture filtering", "Ground and walls seen at a slant",
+          { { 1, "Original" }, { 4, "4x" }, { 8, "8x" }, { 16, "16x" } }, nullptr, 0, 0, 0, 1, 2 },
+        { "MW2_SHADOW_SCALE", "Shadow detail", "How finely shadows are drawn",
+          { { 1, "Original" }, { 2, "2x" }, { 3, "3x" }, { 4, "4x" } }, nullptr, 0, 0, 0, 1, 2 },
+        { "MW2_SMOOTH_SHADOWS", "Smooth shadow edges", "Removes the dots along shadow edges",
+          { { 0, "Off (original)" }, { 1, "On" } }, nullptr, 0, 0, 0, 0, 2 },
+        { "MW2_DOF", "Aiming blur", "Blurs what is out of focus",
+          { { 0, "Off" }, { 1, "On (original)" } }, [](int v) { live::SetDepthOfField(v != 0); }, 0, 0, 0, 1, 2 },
+        // Online
+        { "MW2_ONLINE", "Play with friends", "Straight to people who have your code; off, nothing is sent",
+          { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1, 4 },
+        { "MW2_FRIENDS_FINDER", "Friend finder", "Gets past strict routers with a public address book",
+          { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1, 4 },
+        // General
+        { "MW2_BUTTONS", "Button pictures", "The buttons the game shows in its menus and hints",
+          { { 0, "Xbox (original)" }, { 1, "PlayStation" } }, nullptr, 0, 0, 0, 0, 5 },
+        { "MW2_SHOW_FPS", "FPS display", "Frame rate and timings on the screen",
+          { { 0, "Off" }, { 1, "On" } }, [](int v) { perf_overlay::Set(v != 0); }, 0, 0, 0, 0, 5 },
+#if MW3_KEEPS_SAVES
+        { "MW2_SAVE_BACKUP", "Back up saves", "A copy outside the app, put back by itself after a reinstall",
+          { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1, 5 },       // the app's start reads it from the file (ps5/save_keeper.h)
+#endif
     };
     [[maybe_unused]] constexpr const char* kMakeTold = "Made once on this PS5 from your disc. Takes about 55 minutes and 8 GB. Stop at any time; it goes on later.";
     // What the page shows, line by line: places in g_rows, and those that are not settings: what puts a page back as it came, the pages to
     // go to from the first, and a line that only tells something.
-    constexpr int kDefaults = -1, kPages[] = { -2, -3, -4 }, kTold = -5;
+    constexpr int kDefaults = -1, kPages[] = { -2, -3, -4, -5, -6 }, kTold = -9;
     constexpr struct { const char* label; const char* about; int page; } kTo[] = {
-        { "Survival options", "Time between waves, money, perks, armor and friendly fire", 1 },
-        { "Graphics", "Resolution, smoothing, shadows and sharpness", 2 },
-        { "Weapon stats", "Damage, fire rate, range and reload of the guns you carry", 3 } };
+        { "Survival options", "Waves, money, friendly fire, the Ray Gun, armor, perks and the shop", 1 },
+        { "Weapon stats", "How the guns you carry compare", 3 },
+        { "Graphics", "Resolution, HD textures, smoothing and shadows", 2 },
+        { "Online", "Playing with friends over the internet", 4 },
+        { "General", "Button pictures, the FPS display and saves", 5 } };
+    // The rows a line goes above: where another kind of thing starts.
+    bool Starts(const char* name)
+    {
+        for (const char* one : { "MW2_SURVIVAL_DOWN", "MW2_SURVIVAL_HEALTH", "MW2_RAY_GUN", "MW2_UNLOCK_ALL", "MW2_HD_TEXTURES", "MW2_MSAA", "MW2_SHADOW_SCALE", "MW2_DOF" }) if (!std::strcmp(name, one)) return true;
+        return false;
+    }
+    const char* Title(int page) { for (const auto& to : kTo) if (to.page == page) return to.label; return "Settings"; }
     int g_page = 0;
-    bool Goes(int line) { return line <= kPages[0] && line >= kPages[2]; }
+    bool Goes(int line) { return line <= kPages[0] && line >= kPages[std::size(kPages) - 1]; }
     const auto& To(int line) { return kTo[kPages[0] - line]; }
     std::vector<int> Lines()
     {
         std::vector<int> lines;
         if (!g_page)
-            for (const int page : kPages) if (To(page).page != 3 || !weapon_stats::Lines().empty()) lines.push_back(page);
-        if (g_page == 3) { lines.assign(std::max<size_t>(1, weapon_stats::Lines().size()), kTold); return lines; }
+            for (const int page : kPages) if (To(page).page != 3 || !weapon_stats::Held().empty()) lines.push_back(page);
+        if (g_page == 3) { lines.assign(std::max<size_t>(1, weapon_stats::Held().size()), kTold); return lines; }
         for (int i = 0; i < int(std::size(g_rows)); i++) if (g_rows[i].page == g_page && !g_rows[i].hidden) lines.push_back(i);
-        lines.push_back(kDefaults);
+        if (g_page) lines.push_back(kDefaults);
         return lines;
     }
 
@@ -267,28 +286,29 @@ namespace
             native_panel::ShowList(std::move(page));
             return;
         }
-        page.title = g_page ? upper(kTo[g_page - 1].label) : "PS5 SETTINGS";
+        page.title = g_page ? upper(Title(g_page)) : "PS5 SETTINGS";
         page.chosen = g_focus;
         bool later = false;
         const std::vector<int> lines = Lines();
-        const auto told = weapon_stats::Lines();
+        const auto told = weapon_stats::Held();
         for (const int i : lines)
         {
             if (i == kTold)
             {
-                if (const size_t n = page.rows.size(); n < told.size()) page.rows.push_back({ upper(told[n].first), upper(told[n].second), kWhite, n && told[n].second.empty() });
+                if (const size_t n = page.rows.size(); n < told.size()) page.rows.push_back({ upper(told[n].name), "", kWhite, false });
                 continue;
             }
             if (i == kDefaults) { page.rows.push_back({ "RESTORE DEFAULTS", "", kWhite, true }); continue; }
             if (Goes(i)) { page.rows.push_back({ upper(To(i).label), "", kWhite, false }); continue; }
             const Row& row = g_rows[i];
-            const bool waits = !row.now && row.value != row.started, group = !std::strcmp(row.name, "MW2_ONLINE") || !std::strcmp(row.name, "MW2_UNLOCK_ALL") || !std::strcmp(row.name, "MW2_WEAPON_STATS") || !std::strcmp(row.name, "MW2_BUTTONS");
+            const bool waits = !row.now && row.value != row.started, group = Starts(row.name);
             later |= waits;
             page.rows.push_back({ upper(row.label), upper(row.choices[size_t(Index(row))].label) + (row.name == kMake ? "" : waits ? "  (RESTART THE GAME)" : row.now || row.choices.size() < 2 ? "" : "  (NEEDS RESTART)"), waits ? kGold : kWhite, group });
         }
         const int at = lines[std::min(size_t(g_focus), lines.size() - 1)];
         const bool waits = at >= 0 && !g_rows[at].now && g_rows[at].value != g_rows[at].started;
-        page.about = at >= 0 && g_rows[at].name == kMake ? g_rows[at].about : waits ? "Close the game and open it again to apply this." : at >= 0 ? std::string(g_rows[at].about) + (g_page == 1 && std::strcmp(g_rows[at].name, "MW2_WEAPON_STATS") ? ". From the next match; online, the host's choice counts for both." : ".") : at == kTold ? "The game's own numbers, without attachments." : Goes(at) ? std::string(To(at).about) + "." : later ? "Close the game and open it again to apply the yellow ones." : "Every setting as it came.";
+        page.about = at >= 0 && g_rows[at].name == kMake ? g_rows[at].about : waits ? "Close the game and open it again to apply this." : at >= 0 ? std::string(g_rows[at].about) + (survival::Own(g_rows[at].name) ? ". Counts from the next match started in the menus." : survival::Mine(g_rows[at].name) ? ". Counts from the next match started in the menus, by the host's choice." : ".") : at == kTold ? "The game's own numbers, without attachments. A full bar is the best gun in the shop." : Goes(at) ? std::string(To(at).about) + "." : later ? "Close the game and open it again to apply the yellow ones." : "Every setting as it came.";
+        if (at == kTold && size_t(g_focus) < told.size()) for (const auto& bar : told[size_t(g_focus)].bars) page.bars.push_back({ upper(bar.what), bar.much, bar.part });
         page.aboutColour = waits ? kGold : kWhite;
         native_panel::ShowList(std::move(page));
     }
@@ -462,8 +482,8 @@ bool graphics_page::Picture(uint32_t windowHeight, screen::Image& image)
         sheet.Buttons(kTop + kStep * kLines + 48, { { "A", "Choose" }, { "B", "Later" } });
         return true;
     }
-    sheet.Frame(g_page ? kTo[g_page - 1].label : "Settings");
-    const auto told = weapon_stats::Lines();
+    sheet.Frame(Title(g_page));
+    const auto told = weapon_stats::Held();
     bool later = false;
     for (int i = 0; i < kLines; i++)
     {
@@ -479,7 +499,7 @@ bool graphics_page::Picture(uint32_t windowHeight, screen::Image& image)
         if (Goes(lines[size_t(i)])) { sheet.Text(Font::Entry, 28, top + 1, colour, To(lines[size_t(i)]).label); continue; }
         if (lines[size_t(i)] == kTold)
         {
-            if (size_t(i) < told.size()) { sheet.Text(Font::Entry, 28, top + 1, colour, told[size_t(i)].first); sheet.Text(Font::Entry, 250, top + 1, colour, told[size_t(i)].second); }
+            if (size_t(i) < told.size()) { sheet.Text(Font::Entry, 28, top + 1, colour, told[size_t(i)].name); sheet.Text(Font::Entry, 250, top + 1, colour, "Damage " + told[size_t(i)].bars[0].much + ", " + told[size_t(i)].bars[1].much); }
             continue;
         }
         const Row& row = g_rows[lines[size_t(i)]];
@@ -492,7 +512,7 @@ bool graphics_page::Picture(uint32_t windowHeight, screen::Image& image)
     const float below = kTop + kStep * kLines + 10;
     sheet.Fill(28, below - 4, kWide - 28, below - 3, screen::kEdge);
     sheet.Text(Font::Small, 28, below + 4, later ? screen::kAmber : screen::kDim,
-               later ? "Close the game and open it again to apply the amber ones" : at >= 0 ? std::string(g_rows[at].about) + (g_page == 1 ? "; from the next match" : g_rows[at].now ? "" : "  (* needs a restart)") : Goes(at) ? std::string(To(at).about) : at == kTold ? std::string("The game's own numbers") : std::string("Every setting as it came"));
+               later ? "Close the game and open it again to apply the amber ones" : at >= 0 ? std::string(g_rows[at].about) + (survival::Own(g_rows[at].name) ? "; from the next match" : survival::Mine(g_rows[at].name) ? "; from the next match, by the host's choice" : g_rows[at].now ? "" : "  (* needs a restart)") : Goes(at) ? std::string(To(at).about) : at == kTold ? std::string("The game's own numbers") : std::string("Every setting as it came"));
     sheet.Buttons(below + 38, { { "Left / Right", "Change" }, { "B", "Save and close" } });
     screen::Dump("graphics", image);
     return true;

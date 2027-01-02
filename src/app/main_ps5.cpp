@@ -71,8 +71,11 @@ static void* Speed(void*) {
 static void Tell(const char* text) { static struct { int head[11]; char icon; char message[3075]; } q; snprintf(q.message, 1024, "%s", text); sceKernelSendNotificationRequest(0, &q, sizeof q, 0); }
 // The saves' second copy, in /data/mw3/save-backup-<this app's id>: a few seconds after each save, while "Back up saves" is on.
 static save_keeper::Keeper g_keeper;
+namespace survival { bool Fighting(); }
+static bool mw3_fighting() { return survival::Fighting(); }
 static void* KeepOn(void*) {
   for (bool told = false;; sceKernelUsleep(3000000)) {
+    if (mw3_fighting()) continue;      // a copy stops the picture for most of a second
     const bool was = g_keeper.failed; const int n = g_keeper.Pass(); char l[64];
     if (n > 0) { snprintf(l, sizeof l, "saves: backed up, %d files", n); Say(l); }
     if (g_keeper.failed && !was) Say("saves: the backup could not be written");

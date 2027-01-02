@@ -26,11 +26,13 @@ namespace
     constexpr uint32_t kWeapon = 0x1B, kText = 0x19, kTable = 0x26, kPage = 0x18, kRecord = 0x28;     // asset types
     constexpr const char* kFrom = "iw5_mp412_mp";      // the pistol it is made from
     constexpr const char* kGun = "iw5_raygun_mp";
+    constexpr const char* kIcon = "weapon_raygun";     // its picture in the shop, and the pistol's
+    constexpr const char* kIconFrom = "weapon_mp412";
     constexpr uint32_t kIndex = 44;                     // its number in the shop's table: the first the title leaves free
 
     // The words handed to the title, in its memory: a name of the game's text, and the text.
     struct Words { const char* text; uint32_t at; };
-    Words g_name{ "WEAPON_RAYGUN" }, g_about{ "PERKS_RAYGUN" }, g_price{ "22000" }, g_rank{ "0" }, g_index{ "44" }, g_gun{ kGun }, g_from{ kFrom };
+    Words g_name{ "WEAPON_RAYGUN" }, g_about{ "PERKS_RAYGUN" }, g_price{ "22000" }, g_rank{ "0" }, g_index{ "44" }, g_gun{ kGun }, g_from{ kFrom }, g_icon{ kIcon }, g_iconFrom{ kIconFrom };
     Words g_nameText{ "Ray Gun" }, g_aboutText{ "Semi-automatic. Green bolts that burst on whatever they hit." };
     Words g_button{ "SWF_POPUP_BUTTON_NAME(PISTOL_POPUP,9)" };
     uint32_t g_nameAsset = 0, g_aboutAsset = 0;
@@ -41,7 +43,7 @@ namespace
         static const bool made = [base] {
             uint32_t at = kernel::AllocateGuest(512, 16);
             if (!at) return false;
-            for (Words* w : { &g_name, &g_about, &g_price, &g_rank, &g_index, &g_gun, &g_from, &g_nameText, &g_aboutText, &g_button })
+            for (Words* w : { &g_name, &g_about, &g_price, &g_rank, &g_index, &g_gun, &g_from, &g_icon, &g_iconFrom, &g_nameText, &g_aboutText, &g_button })
             {
                 const uint32_t size = uint32_t(std::strlen(w->text)) + 1;
                 std::memcpy(base + at, w->text, size);
@@ -164,11 +166,106 @@ namespace
                 PPC_STORE_U32(last + column * 8, word.at);
                 PPC_STORE_U32(last + column * 8 + 4, hash);
             };
-            put(0, g_index); put(1, g_gun); put(3, g_price); put(4, g_name); put(5, g_about); put(7, g_rank);
+            put(0, g_index); put(1, g_gun); put(3, g_price); put(4, g_name); put(5, g_about); put(6, g_icon); put(7, g_rank);
             PPC_STORE_U32(table + 12, mine);
             PPC_STORE_U32(table + 8, rows + 1);
             return;
         }
+    }
+
+    // The gun's picture: the pistol's material with a picture of our own, drawn from the pack. A material: +00 its name, +48 { .., .., the
+    // picture }; a picture: +1C what the graphics chip is told (six words: +20 where it lies and its format, +24 its size), +3C the bytes,
+    // +40 width and height, +48 where it lies, +6C its name.
+    constexpr uint32_t kPictureType = 5, kMaterialBytes = 0x58, kPictureBytes = 0x70, kIconSort = 4080;
+    uint32_t g_iconPlace = 0;
+    uint8_t g_iconRecord[kMaterialBytes];
+
+    // Blocks of 4 by 4: eight steps of how solid, and four of the colour between its darkest and its lightest.
+    void Block(const uint8_t* rgba, uint32_t stride, uint8_t* out)
+    {
+        uint8_t px[16][4];
+        for (int i = 0; i < 16; i++) std::memcpy(px[i], rgba + (i / 4) * stride + (i % 4) * 4, 4);
+        int a0 = 0, a1 = 255;
+        float lo[3] = { 255, 255, 255 }, hi[3] = { 0, 0, 0 };
+        bool any = false;
+        for (const auto& p : px)
+        {
+            a0 = std::max<int>(a0, p[3]); a1 = std::min<int>(a1, p[3]);
+            if (!p[3]) continue;
+            any = true;
+            for (int k = 0; k < 3; k++) { lo[k] = std::min<float>(lo[k], p[k]); hi[k] = std::max<float>(hi[k], p[k]); }
+        }
+        if (!any) for (int k = 0; k < 3; k++) lo[k] = hi[k] = 0;
+        uint64_t alpha = 0;
+        for (int i = 0; i < 16 && a0 > a1; i++)
+        {
+            const int step = ((a0 - px[i][3]) * 7 + (a0 - a1) / 2) / (a0 - a1);        // 0 at a0, 7 at a1
+            alpha |= uint64_t(step == 0 ? 0 : step == 7 ? 1 : step + 1) << (i * 3);
+        }
+        out[0] = uint8_t(a0); out[1] = uint8_t(a1);
+        for (int i = 0; i < 6; i++) out[2 + i] = uint8_t(alpha >> (i * 8));
+        const auto pack = [](const float* c) { return uint16_t(int(c[0] * 31 / 255 + .5f) << 11 | int(c[1] * 63 / 255 + .5f) << 5 | int(c[2] * 31 / 255 + .5f)); };
+        uint16_t c0 = pack(hi), c1 = pack(lo);
+        uint32_t bits = 0;
+        if (c0 != c1)
+        {
+            float way[3], length = 0;
+            for (int k = 0; k < 3; k++) { way[k] = hi[k] - lo[k]; length += way[k] * way[k]; }
+            for (int i = 0; i < 16; i++)
+            {
+                float t = 0;
+                for (int k = 0; k < 3; k++) t += (float(px[i][k]) - lo[k]) * way[k];
+                static constexpr uint32_t kStep[] = { 1, 3, 2, 0 };
+                bits |= (px[i][3] ? kStep[std::clamp(int(t / length * 3 + .5f), 0, 3)] : 1u) << (i * 2);
+            }
+        }
+        std::memcpy(out + 8, &c0, 2); std::memcpy(out + 10, &c1, 2); std::memcpy(out + 12, &bits, 4);
+    }
+
+    uint32_t Icon(uint8_t* base, uint32_t pattern)
+    {
+        constexpr uint32_t kWide = ray_gun::pack::kSideWide, kHigh = ray_gun::pack::kSideHigh, kPitch = 384, kBytes = kPitch * 256;      // both up to 32 blocks
+        const uint32_t table = Pointer(pattern) ? PPC_LOAD_U32(pattern + 0x48) : 0, from = Pointer(table) ? PPC_LOAD_U32(table + 8) : 0;
+        if (!Pointer(from)) return 0;
+        LOGI("ray gun: the pistol's picture: %08X %08X %08X %08X %08X %08X, %u bytes, %ux%u", PPC_LOAD_U32(from + 0x1C), PPC_LOAD_U32(from + 0x20), PPC_LOAD_U32(from + 0x24), PPC_LOAD_U32(from + 0x28),
+             PPC_LOAD_U32(from + 0x2C), PPC_LOAD_U32(from + 0x30), PPC_LOAD_U32(from + 0x3C), PPC_LOAD_U16(from + 0x40), PPC_LOAD_U16(from + 0x42));
+        static uint32_t picture = 0;
+        if (!picture)
+        {
+            const std::vector<uint8_t>& drawn = ray_gun::pack::Side();
+            const uint32_t pixels = drawn.empty() ? 0 : kernel::AllocatePhysical(kBytes, 4096);
+            if (!pixels || !(picture = kernel::AllocateGuest(kPictureBytes + 16, 16))) return 0;
+            for (uint32_t y = 0; y < kHigh / 4; y++)
+                for (uint32_t x = 0; x < kWide / 4; x++)
+                {
+                    uint8_t block[16];
+                    Block(&drawn[(size_t(y) * 4 * kWide + x * 4) * 4], kWide * 4, block);
+                    for (uint32_t i = 0; i < 16; i++) base[pixels + (y * kPitch / 4 + x) * 16 + (i ^ 1)] = block[i];      // each two bytes the other way round
+                }
+            std::memcpy(base + picture, base + from, kPictureBytes);
+            PPC_STORE_U32(picture + 0x1C, (PPC_LOAD_U32(from + 0x1C) & 0x003FFFFFu) | (kPitch / 32) << 22);      // in lines, not in tiles
+            PPC_STORE_U32(picture + 0x20, pixels | 0x54);
+            PPC_STORE_U32(picture + 0x24, (kHigh - 1) << 13 | (kWide - 1));
+            PPC_STORE_U32(picture + 0x2C, PPC_LOAD_U32(from + 0x2C) & ~0x3FFu);                                 // no smaller ones
+            PPC_STORE_U32(picture + 0x30, PPC_LOAD_U32(from + 0x30) & 0xFFFu);
+            PPC_STORE_U32(picture + 0x3C, kBytes);
+            PPC_STORE_U16(picture + 0x40, kWide);
+            PPC_STORE_U16(picture + 0x42, kHigh);
+            PPC_STORE_U32(picture + 0x48, pixels);
+            PPC_STORE_U32(picture + 0x6C, g_icon.at);
+            std::memcpy(base + picture + kPictureBytes, base + table, 12);
+            PPC_STORE_U32(picture + kPictureBytes + 8, picture);
+        }
+        if (!g_iconPlace)
+        {
+            const auto places = game_material::Places(base, 1);
+            if (places.size() != 1) return 0;
+            g_iconPlace = places[0];
+        }
+        std::memcpy(g_iconRecord, base + pattern, kMaterialBytes);
+        for (const auto& [offset, word] : { std::pair(0u, g_icon.at), std::pair(0x48u, picture + kPictureBytes) }) { const uint32_t big = __builtin_bswap32(word); std::memcpy(g_iconRecord + offset, &big, 4); }
+        game_material::Put(base, g_iconPlace, g_iconRecord, kIconSort);
+        return g_iconPlace;
     }
 
     // What a player owns is kept by the gun's name, in a list the title leaves room at the end of: { names, room, list }, and in the list
@@ -437,7 +534,21 @@ uint32_t ray_gun::Gun(uint8_t* base, uint32_t pistol, const std::function<uint32
     return pistol ? Make(base, pistol, find) : 0;
 }
 
-bool ray_gun::Mine(uint8_t* base, uint32_t type, uint32_t name) { return name && On() && ((type == kWeapon && Is(base, name, kGun)) || ((type == 4 ? Is(base, name, pack::kBolt) : Ours(base, type, name)) && Text(base, type, name))); }
+bool ray_gun::Pictured(const uint8_t* base, uint32_t type, uint32_t name) { return type == kPictureType && name && On() && Is(base, name, kIcon); }
+
+// The gun's picture; the pistol's, should ours not do. Anew with each level, as the pistol's material is.
+uint32_t ray_gun::Material(uint8_t* base, const std::function<uint32_t(uint32_t, uint32_t)>& find)
+{
+    if (!Ready(base)) return 0;
+    const std::lock_guard hold(g_lock);
+    if (g_iconPlace && game_material::Listed(base, g_iconPlace, kIconSort)) return g_iconPlace;
+    const uint32_t pattern = find(kPictureType, g_iconFrom.at);
+    const uint32_t made = Icon(base, pattern);
+    if (!made) LOGW("ray gun: no picture of its own in the shop");
+    return made ? made : pattern;
+}
+
+bool ray_gun::Mine(uint8_t* base, uint32_t type, uint32_t name) { return name && On() && (Pictured(base, type, name) || (type == kWeapon && Is(base, name, kGun)) || ((type == 4 ? Is(base, name, pack::kBolt) : Ours(base, type, name)) && Text(base, type, name))); }
 
 void ray_gun::Found(uint8_t* base, uint32_t type, uint32_t name, uint32_t asset)
 {
