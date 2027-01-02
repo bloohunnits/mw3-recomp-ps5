@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "wino_half.glsl"
+layout(constant_id = 0) const uint OUT = 16;
+layout(constant_id = 1) const uint AFTER = 0;   // 0 nothing, 1 mish, 2 sigmoid times the input
+layout(local_size_x_id = 2, local_size_y_id = 3) in;
+layout(std430, binding = 5) readonly buffer Made { V M[]; };
+vec4 Mish(vec4 x) { const vec4 u = exp(min(x, vec4(20.0))), q = u * (u + 2.0); return x * (q / (q + 2.0)); }      // x tanh(log(1 + e^x))
+void main()
+{
+    const uvec2 tile = gl_GlobalInvocationID.xy, tiles = uvec2(W, H) / 4; if (any(greaterThanEqual(tile, tiles))) return;
+    const uint o = gl_GlobalInvocationID.z, n = tiles.x * tiles.y, from = o * n + tile.y * tiles.x + tile.x;
+    V v[36]; [[unroll]] for (uint f = 0; f < 36; f++) v[f] = M[from + f * OUT * n];
+    [[unroll]] for (uint i = 0; i < 6; i++) BackHalf(v, i, 6);
+    [[unroll]] for (uint i = 0; i < 4; i++) BackHalf(v, i * 6, 1);
+    const vec4 b = vec4(P[bias + o]); const uint to = o + (o >= 4 ? gap : 0);
+    [[unroll]] for (uint y = 0; y < 4; y++) [[unroll]] for (uint x = 0; x < 4; x++)
+    {
+        const ivec2 at = ivec2(tile * 4 + uvec2(x, y)); vec4 s = vec4(v[y * 6 + x]) + b;
+        if (AFTER == 1) s = Mish(s);
+        if (AFTER == 2) s = vec4(F[At(in_, o, at.x, at.y)]) / (1.0 + exp(-s));
+        F[At(out_, to, at.x, at.y)] = V(s);
+    }
+}

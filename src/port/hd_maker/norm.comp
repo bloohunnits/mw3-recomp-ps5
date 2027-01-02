@@ -1,0 +1,10 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main()     // (x - mean) / deviation * weight + bias, and the block's own input
+{
+    const ivec2 at = ivec2(gl_GlobalInvocationID.xy); const uint s = gl_GlobalInvocationID.z; if (at.x >= int(W) || at.y >= int(H)) return;
+    const vec2 m = S[s / 4].xy;
+    F[At(out_, s, at.x, at.y)] = V((vec4(F[At(in_, s, at.x, at.y)]) - m.x) * m.y * vec4(P[weights + s]) + vec4(P[bias + s]) + vec4(F[At(extra, s, at.x, at.y)]));
+}

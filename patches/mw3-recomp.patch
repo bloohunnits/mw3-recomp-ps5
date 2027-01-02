@@ -1169,7 +1169,7 @@ index 59197e2..940c2a7 100644
      // Part of a texture, for one the title rewrites a little of every frame
      // (MW2's model lighting volume: 2 MB, a few pages a frame): a box of the
 diff --git a/runtime/gpu/texture_replace.cpp b/runtime/gpu/texture_replace.cpp
-index 899ca54..26e3db9 100644
+index 899ca54..c70fc74 100644
 --- a/runtime/gpu/texture_replace.cpp
 +++ b/runtime/gpu/texture_replace.cpp
 @@ -154,7 +154,8 @@ namespace
@@ -1260,7 +1260,59 @@ index 899ca54..26e3db9 100644
          uint32_t width = 0, height = 0;
          if (!ReadPicture(path, out.bytes, width, height, error)) return false;
          if (toWidth && toHeight) Resize(out.bytes, width, height, toWidth, toHeight);
-@@ -900,6 +949,18 @@ std::shared_ptr<const gpu::TextureData> gpu::replace::Load(uint64_t key,
+@@ -711,51 +760,6 @@ void gpu::replace::Select(uint32_t group, const std::vector<std::filesystem::pat
+     }
+ }
+ 
+-uint32_t gpu::replace::KeyedLevel(const TextureData& data)
+-{
+-    return data.levels.empty() ? 0
+-                               : std::min(data.minLevel, uint32_t(data.levels.size() - 1));
+-}
+-
+-uint64_t gpu::replace::KeyOf(const TextureData& data, uint32_t format)
+-{
+-    if (!data.ok || data.levels.empty()) return 0;
+-    const uint32_t keyed = KeyedLevel(data);
+-    const TextureData::Level& level = data.levels[keyed];
+-    if (level.offset + level.size > data.bytes.size()) return 0;
+-    const uint8_t* bytes = data.bytes.data() + level.offset;
+-
+-    // Four lanes, to keep the multiplies off one dependency chain, each
+-    // rotated after its multiply: a multiply alone carries a word's top bit
+-    // nowhere but the lane's top bit, where the same change in a later word
+-    // would cancel it.
+-    constexpr uint64_t kPrime = 0x100000001B3ull;
+-    uint64_t lane[4] = { 0xCBF29CE484222325ull, 0x84222325CBF29CE4ull,
+-                         0x9E3779B97F4A7C15ull, 0x7F4A7C159E3779B9ull };
+-    size_t at = 0;
+-    for (; at + 32 <= level.size; at += 32)
+-    {
+-        uint64_t words[4];
+-        std::memcpy(words, bytes + at, sizeof words);
+-        for (int i = 0; i < 4; i++) lane[i] = std::rotl((lane[i] ^ words[i]) * kPrime, 31);
+-    }
+-    for (; at < level.size; at++)
+-        lane[at & 3] = std::rotl((lane[at & 3] ^ bytes[at]) * kPrime, 31);
+-
+-    uint64_t key = uint64_t(level.size) * 0x9E3779B97F4A7C15ull;
+-    for (const uint64_t word : { lane[0], lane[1], lane[2], lane[3], uint64_t(format),
+-                                 uint64_t(level.width), uint64_t(level.height),
+-                                 uint64_t(level.layers), uint64_t(data.levels.size() - keyed),
+-                                 uint64_t(data.volume) })
+-        key = std::rotl((key ^ word) * kPrime, 31);
+-    key ^= key >> 33;
+-    key *= 0xFF51AFD7ED558CCDull;
+-    key ^= key >> 33;
+-    key *= 0xC4CEB9FE1A85EC53ull;
+-    key ^= key >> 33;
+-    return key ? key : 1;
+-}
+-
+ std::shared_ptr<const gpu::TextureData> gpu::replace::Load(uint64_t key,
+                                                            const TextureData& original,
+                                                            const TextureFetch& fetch, bool gamma,
+@@ -900,6 +904,18 @@ std::shared_ptr<const gpu::TextureData> gpu::replace::Load(uint64_t key,
      return entry->pictures[now];
  }
  
@@ -1279,7 +1331,7 @@ index 899ca54..26e3db9 100644
  std::shared_ptr<const gpu::TextureData> gpu::replace::Due(uint64_t key, uint32_t& shown)
  {
      std::lock_guard lock(s.lock);
-@@ -959,6 +1020,10 @@ void gpu::replace::Dump(uint64_t key, const TextureData& data, const TextureFetc
+@@ -959,6 +975,10 @@ void gpu::replace::Dump(uint64_t key, const TextureData& data, const TextureFetc
          png::Write(s.dumps / (std::string(name) + ".png"), rgba.data(), level.width,
                     level.height * level.layers);
  
@@ -4036,7 +4088,7 @@ index b2b2676..c4f2539 100644
  {
      {
 diff --git a/runtime/main.cpp b/runtime/main.cpp
-index 0297066..c52436b 100644
+index 0297066..9359e90 100644
 --- a/runtime/main.cpp
 +++ b/runtime/main.cpp
 @@ -1,4 +1,5 @@
@@ -4045,7 +4097,15 @@ index 0297066..c52436b 100644
  #include "title.h"
  #include "achievements.h"
  #include "guest_memory.h"
-@@ -31,6 +32,7 @@
+@@ -8,6 +9,7 @@
+ #include "away.h"
+ #include "diagnostics.h"
+ #include "env.h"
++#include "perk_icons.h"
+ #include "kernel/kernel.h"
+ #include "kernel/volume.h"
+ #include "gpu/gpu.h"
+@@ -31,6 +33,7 @@
  #include "adaptive.h"
  #include "report.h"
  #include "settings.h"
@@ -4053,7 +4113,7 @@ index 0297066..c52436b 100644
  #include "title_pulse.h"
  #if MW2_SPLIT_GAME
  #include "android/game_library.h"
-@@ -107,6 +109,7 @@ void crash::RequestExit(const char* why)
+@@ -107,6 +110,7 @@ void crash::RequestExit(const char* why)
          gpu::Shutdown();
          ReportAll();
          install::StartNextTitle();
@@ -4061,7 +4121,7 @@ index 0297066..c52436b 100644
          std::fflush(nullptr);
          _exit(0);
      }).detach();
-@@ -201,6 +204,7 @@ int mw2::Run(int argc, char** argv)
+@@ -201,6 +205,7 @@ int mw2::Run(int argc, char** argv)
  
      // Before any switch is read, the log's among them.
      const std::string kept = settings::Load(install::Folder(argc, argv) / ".env");
@@ -4069,7 +4129,7 @@ index 0297066..c52436b 100644
  #ifdef MW2_ANDROID
      // The game folder's .env, for the graphics driver's variables
      // (FD_DEV_FEATURES, TU_DEBUG, ...) and the diagnostic and experiment
-@@ -339,6 +343,7 @@ int mw2::Run(int argc, char** argv)
+@@ -339,6 +344,7 @@ int mw2::Run(int argc, char** argv)
      LOGI("function table: %zu entries", mapped);
  
      crash::RegisterThread("main thread");
@@ -4077,22 +4137,33 @@ index 0297066..c52436b 100644
      // With the title's other threads, and not on the fastest core: that one
      // is the ring consumer's alone (gpu.cpp), and the threads started from
      // here take this thread's cores with them.
+@@ -360,6 +366,9 @@ int mw2::Run(int argc, char** argv)
+     kernel::Initialise(launch.gameRoot, launch.xexHeader);
+     launch.xexHeader.clear();
+     achievements::Start(launch.gameRoot);
++#if defined(MW3_TITLE)
++    perk_icons::Prepare(launch.gameRoot);
++#endif
+     crash::Step("gpu", "bringing up the renderer");
+     gpu::Initialise();
+     // The device is known now, and nothing of the title has run: the launcher
 diff --git a/runtime/mods.cpp b/runtime/mods.cpp
-index 5371ccd..3e03af7 100644
+index 5371ccd..77afe39 100644
 --- a/runtime/mods.cpp
 +++ b/runtime/mods.cpp
-@@ -25,6 +25,10 @@
+@@ -25,6 +25,11 @@
  #ifdef T_Scr_LoadScript
  
  #include "mods.h"
 +#include "ray_gun.h"
++#include "perk_icons.h"
 +#include "survival_options.h"
 +#include "weapon_stats.h"
 +#include "shop_more.h"
  #include "env.h"
  #include "guest.h"
  #include "log.h"
-@@ -183,7 +187,8 @@ namespace
+@@ -183,7 +188,8 @@ namespace
              for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
              {
                  if (!it->is_regular_file(ec)) continue;
@@ -4102,7 +4173,7 @@ index 5371ccd..3e03af7 100644
                  const auto [at, added] = g_files.try_emplace(relative, ModFile{ it->path(), name });
                  if (added) count++;
                  else LOGI("mods: %s/%s is not used: %s, listed first, has that file", name.c_str(), relative.c_str(),
-@@ -197,6 +202,12 @@ namespace
+@@ -197,6 +203,12 @@ namespace
          if (const std::string_view text = awzombiebots::Script(); !text.empty())
              g_files.try_emplace(std::string(awzombiebots::kPath) + ".gsc",
                                  ModFile{ {}, "the port", text, awzombiebots::kGameType });
@@ -4115,7 +4186,7 @@ index 5371ccd..3e03af7 100644
  #endif
          g_any.store(!g_files.empty(), std::memory_order_release);
      }
-@@ -512,6 +523,7 @@ namespace
+@@ -512,6 +524,7 @@ namespace
      void BeginLoad()
      {
          std::lock_guard held(g_lock);
@@ -4123,7 +4194,7 @@ index 5371ccd..3e03af7 100644
          Scan();
          g_load++;
          g_entries.clear();
-@@ -621,6 +633,12 @@ static void DumpScript(PPCContext& ctx, uint8_t* base, const std::string& asked)
+@@ -621,6 +634,12 @@ static void DumpScript(PPCContext& ctx, uint8_t* base, const std::string& asked)
      if (!written.insert(path).second) return;
      mods::script::File file;
      if (!StockScript(ctx, base, path, &file)) return;
@@ -4136,7 +4207,7 @@ index 5371ccd..3e03af7 100644
      std::vector<uint8_t> text;
      std::string error;
      if (!mods::script::Decompile(file.bytecode, file.stack, text, error))
-@@ -676,6 +694,11 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
+@@ -676,6 +695,11 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
          const uint32_t asset = type == kScriptFile ? ServeScript(ctx, base, asked) : ServeRawFile(base, asked);
          if (asset) return asset;
      }
@@ -4148,7 +4219,7 @@ index 5371ccd..3e03af7 100644
      if (type == kScriptFile) DumpScript(ctx, base, asked);
      else DumpRawFile(ctx, base, asked);
      return 0;
-@@ -686,7 +709,43 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
+@@ -686,7 +710,56 @@ static uint32_t ServeAsset(PPCContext& ctx, uint8_t* base, uint32_t type, uint32
  GUEST_HOOK(T_DB_FindXAssetHeader)
  {
      if (const uint32_t asset = ServeAsset(ctx, base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = asset; return; }
@@ -4169,6 +4240,19 @@ index 5371ccd..3e03af7 100644
 +#endif
 +    const uint32_t type = ctx.r3.u32, name = ctx.r4.u32;
 +#ifdef MW3_TITLE
++    if (perk_icons::Mine(base, type, name))
++    {
++        const uint32_t made = perk_icons::Material(base, type, name, [&](const char* other) {
++            static uint32_t words = kernel::AllocateGuest(64, 16);
++            PPCContext own = ctx;
++            std::snprintf(reinterpret_cast<char*>(base + words), 64, "%s", other);
++            own.r1.u64 = (ctx.r1.u32 - 0x200) & ~0xFull;
++            own.r3.u64 = type; own.r4.u64 = words; own.r5.u64 = 1;
++            GUEST_ORIG(T_DB_FindXAssetHeader)(own, base);
++            return own.r3.u32;
++        });
++        if (made) { ctx.r3.u64 = made; return; }
++    }
 +    if (const uint32_t pistol = ray_gun::Pistol(base, type, name))
 +    {
 +        ctx.r4.u64 = pistol;
@@ -4192,12 +4276,12 @@ index 5371ccd..3e03af7 100644
  }
  #else
  // Advanced Warfare's lookup is hooked in aw_update_language.cpp, which asks here first.
-@@ -708,6 +767,9 @@ GUEST_HOOK(T_DB_IsXAssetDefault)
+@@ -708,6 +781,9 @@ GUEST_HOOK(T_DB_IsXAssetDefault)
          const auto it = g_assets.find(type == kScriptFile ? "s:" + ScriptPath(asked) : "r:" + Lower(asked));
          if (it != g_assets.end() && it->second.served) { ctx.r3.u64 = 0; return; }
      }
 +#ifdef MW3_TITLE
-+    if (ray_gun::Mine(base, ctx.r3.u32, ctx.r4.u32) || weapon_stats::Mine(base, ctx.r3.u32, ctx.r4.u32) || shop_more::Mine(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = 0; return; }
++    if (perk_icons::Mine(base, ctx.r3.u32, ctx.r4.u32) || ray_gun::Mine(base, ctx.r3.u32, ctx.r4.u32) || weapon_stats::Mine(base, ctx.r3.u32, ctx.r4.u32) || shop_more::Mine(base, ctx.r3.u32, ctx.r4.u32)) { ctx.r3.u64 = 0; return; }
 +#endif
      GUEST_ORIG(T_DB_IsXAssetDefault)(ctx, base);
  }
@@ -5086,10 +5170,10 @@ index 028d0ef..6aae915 100644
      inline void TitlePresented() {}
      inline void Finished(uint64_t, bool) {}
 diff --git a/runtime/title.h b/runtime/title.h
-index 0f5dee3..1a3a926 100644
+index 0f5dee3..0d9097d 100644
 --- a/runtime/title.h
 +++ b/runtime/title.h
-@@ -3281,6 +3281,22 @@
+@@ -3281,6 +3281,31 @@
  #elif defined(MW3_TITLE)
  
  #define MW2_TITLE_NAME  "MW3 campaign"
@@ -5103,6 +5187,15 @@ index 0f5dee3..1a3a926 100644
 +#define T_G_Damage             821FE740            // (who is hit, by what, by whom, .., r8 how much, .., r10 the means of death); +268 of each is set for a player
 +#define T_PerkInTable          823448D0
 +#define T_PerkKind             82344820
++#define T_AimAssist_TagPlace   820C3810
++#define T_AimAssist_AutoAim    820C43A0
++#define T_DATA_AutoAimOption   0x82764195u         // a byte of each controller's options: to turn to who is aimed at as the sights come up
++#define T_PROFILE_BYTES        3496u
++#define T_DATA_AutoAimRangeDvar 0x825181E0u        // -> aim_autoAimRangeScale, its number at +8
++#define T_DATA_Cg              0x8253C1F8u         // what the client draws from; the player's own state in it
++#define T_CG_BYTES             0x387A0u
++#define T_CG_PLAYER_STATE      0x15AF0u
++#define T_DATA_AIM_TAGS        0x834FB188u         // the program's list of tags, 16 bits each: +4 j_spine4, +8 j_head
 +#define T_PLAYER_PERKS         1200u               // a player's perks, a bit each in the order of the names at 82508B20
 +#define T_MatchStepUnderWay    8236D8E0            // the server thread has a frame the client waits for (sub_8236D938)
 +#define T_MatchStepDone        822A3170
@@ -5112,7 +5205,7 @@ index 0f5dee3..1a3a926 100644
  #define T_ENTRY_POINT   0x82459E58u          // the XEX header's ENTRY_POINT
  
  // As the multiplayer's: the handle sub_822A35E0 waits on, reset by
-@@ -3386,6 +3402,7 @@
+@@ -3386,6 +3411,7 @@
  // scripts are loaded after that call, while the loader is still open.
  // Scr_LoadLevel runs the map's main() ([83171E38]).
  #define T_DB_FindXAssetHeader   8217D6D8   // (type, name, allowCreateDefault) -> the asset
@@ -5120,7 +5213,7 @@ index 0f5dee3..1a3a926 100644
  #define T_DB_IsXAssetDefault    8217D9C0   // (type, name) -> bool
  #define T_DB_FindXAssetEntry    8217D400   // (type, name) -> the database's entry, 0 when it has none
  #define T_G_LoadScripts         8221B260
-@@ -3433,6 +3450,9 @@
+@@ -3433,6 +3459,9 @@
  // takes back of a turn is owed to the stick until the scene has turned by
  // it (mouse_look.h, OwedStick; mw3#31).
  #define T_AIM_TURN_OWED           1

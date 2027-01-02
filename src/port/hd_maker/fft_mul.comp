@@ -1,0 +1,20 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(std430, binding = 4) readonly buffer Turned { V T[]; };
+layout(std430, binding = 5) writeonly buffer Made { V M[]; };
+layout(std430, binding = 6) readonly buffer Turned3 { V G[]; };     // of each of the 1024: four slices out, of each four in, of each four columns for it and four for its mirror
+void main()
+{
+    const uint n = ((W + 15) / 16) * ((H + 15) / 16), t = gl_GlobalInvocationID.x * 8, o = gl_GlobalInvocationID.y, f = gl_GlobalInvocationID.z; if (t >= n) return;
+    const uint mirror = (32 - f / 32) % 32 * 32 + (32 - f % 32) % 32;
+    V r[8] = V[8](V(0), V(0), V(0), V(0), V(0), V(0), V(0), V(0)); uint m = weights + (f * 4 + o) * 32;
+    [[unroll]] for (uint i = 0; i < 4; i++, m += 8)
+    {
+        const V a0 = G[m], a1 = G[m + 1], a2 = G[m + 2], a3 = G[m + 3], b0 = G[m + 4], b1 = G[m + 5], b2 = G[m + 6], b3 = G[m + 7]; const uint at = (f * 4 + i) * n + t, other = (mirror * 4 + i) * n + t;
+        [[unroll]] for (uint p = 0; p < 8; p++) { const V s = T[at + p], c = T[other + p];
+            r[p] = fma(a0, s.xxxx, fma(a1, s.yyyy, fma(a2, s.zzzz, fma(a3, s.wwww, fma(b0, c.xxxx, fma(b1, c.yyyy, fma(b2, c.zzzz, fma(b3, c.wwww, r[p])))))))); }
+    }
+    const uint to = (f * 4 + o) * n + t; [[unroll]] for (uint p = 0; p < 8; p++) if (t + p < n) M[to + p] = r[p];
+}

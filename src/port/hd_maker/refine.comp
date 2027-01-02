@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// 1 x 1 over all 64 channels, and the sums its normalisation needs: of each of the four groups, a row of dots at a time (16 of them).
+layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
+shared vec2 g_sum[16];
+void main()
+{
+    const ivec2 at = ivec2(gl_GlobalInvocationID.xy); const uint group = gl_GlobalInvocationID.z;
+    vec2 sum = vec2(0);
+    if (at.x < int(W))
+    {
+        V r[4]; [[unroll]] for (uint j = 0; j < 4; j++) r[j] = P[bias + group * 4 + j];
+        for (uint i = 0; i < 16; i++) { const V v = F[At(in_, i, at.x, at.y)]; [[unroll]] for (uint j = 0; j < 4; j++) r[j] += Times(weights + ((group * 4 + j) * 16 + i) * 4, v); }
+        [[unroll]] for (uint j = 0; j < 4; j++) { F[At(out_, group * 4 + j, at.x, at.y)] = r[j]; const vec4 f = vec4(r[j]); sum += vec2(dot(f, vec4(1)), dot(f, f)); }
+    }
+    g_sum[gl_LocalInvocationIndex] = sum;
+    barrier();
+    if (gl_LocalInvocationIndex == 0)
+    {
+        vec2 all = vec2(0); for (uint i = 0; i < 16; i++) all += g_sum[i];
+        const uint across = (W + 15) / 16; S[4 + (group * H + gl_WorkGroupID.y) * across + gl_WorkGroupID.x] = vec4(all, 0, 0);
+    }
+}

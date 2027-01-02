@@ -1,0 +1,20 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "fft.glsl"
+// The 17 x 17 layer by way of Fourier: windows of 32 x 32 give 16 x 16 dots each. Two channels are one complex number, so a slice is two.
+layout(local_size_x = 32) in;
+layout(std430, binding = 4) writeonly buffer Turned { V T[]; };     // of each of the 1024: four slices, of each: windows
+shared vec4 g[1024];
+void main()
+{
+    const uvec2 tiles = (uvec2(W, H) + 15) / 16, tile = uvec2(gl_WorkGroupID.x % tiles.x, gl_WorkGroupID.x / tiles.x); const uint me = gl_LocalInvocationIndex, slice = gl_WorkGroupID.y, n = tiles.x * tiles.y;
+    vec4 v[32]; const int x0 = int(tile.x * 16) - 8, y = min(int(tile.y * 16 + me) - 8, int(H));      // past the picture: its border, which is zero
+    [[unroll]] for (int x = 0; x < 32; x++) v[x] = vec4(F[At(in_, slice, min(x0 + x, int(W)), y)]) * (1.0 / 32.0);
+    Fourier(v, -1.0);
+    [[unroll]] for (uint x = 0; x < 32; x++) g[x * 32 + me] = v[x];
+    barrier();
+    [[unroll]] for (uint i = 0; i < 32; i++) v[i] = g[me * 32 + i];
+    Fourier(v, -1.0);
+    [[unroll]] for (uint i = 0; i < 32; i++) T[((i * 32 + me) * 4 + slice) * n + gl_WorkGroupID.x] = V(v[i]);
+}

@@ -12,6 +12,7 @@
 - **The finished 0.7 download, in a separate test app (2026-12-31):** setup in 110 seconds, then the Black Ops 2 add-on made from an image with the needed files of a France and Canada disc, and a short run on Dome with the Ray Gun on, drawn at 1440p: steady 60 FPS after the map had loaded. PS5 Settings opened.
 
 - **The 0.7.3 program, in a separate test app (2027-01-01):** a one-minute scripted Survival match with the Ray Gun and four perks: 60 FPS in play. Not tried there: the restart from the settings page, and two players. The released 0.7.3 has three later fixes (the Ray Gun's smoke, the body in Who's Who, a lost connection at the start of a match) that were tried on a Mac only.
+- **The 0.7.4 program, in a separate test app (2027-01-01):** HD textures made from the disc for every Survival map (8.2 GB), also after closing the app in the middle: it went on by itself. The whole set takes about 55 minutes; the PS5 slows the graphics chip after about 16 of them. A one-minute scripted match on Dome at 4096x2400 with all of them made: 60 FPS. Not tried there: holding Circle to stop, and starting it from the menu.
 
 **On a computer (2026-12-31):**
 
@@ -23,6 +24,7 @@
 - A whole build with `build.sh`. The public sources and the finished PS5 toolchain came from copies on the same computer, so downloading and building those was not part of the test.
 
 - New in 0.7: the Black Ops 2 add-on, made from a France and Canada disc, with the settings page before and after.
+- New in 0.7.4, on a Mac: 603 textures spread over every map, made by the same code: each one the right size, and as close to the network's own result as 0.2 of 255 on average. The settings page before, during and after. The perk icons, shops and effects.
 - New in 0.7.3, on a Mac: each perk, the armor tiers, the perk limit, the Survival options, the warning when two players' settings differ, and both pausing. Two copies played together on one Mac for this.
 - New in 0.7.2: every friend code has 16 letters. Tried with two copies on a Mac: old long codes are replaced at the start, and a code typed for a game on another port connects. The Special Ops menu scrolls to Play with a friend from both sides. Not yet run on a PS5.
 - New in 0.7.1: the add-on finds the gun's parts wherever they are on a disc. Tried with the France and Canada disc and with 12 copies of its level files whose contents had been moved and renumbered, as in another edition: the same gun every time.

@@ -4,6 +4,7 @@
 
 #if defined(MW3_TITLE)
 #include "kernel/kernel.h"
+#include "env.h"
 #include "log.h"
 
 #include <algorithm>
@@ -24,22 +25,23 @@ namespace
         { "armor_heavy", "armor", "5500", nullptr, "PORT_ARMOR_HEAVY", "Heavy Body Armor", "550 Armor hit points.", false },
         { "armor_full", "armor_heavy", "12000", nullptr, "PORT_ARMOR_FULL", "Maximum Body Armor", "1000 Armor hit points.", false },
         // Black Ops II's own, at its prices. Quick Revive is not among them: Survival has its own way back up.
-        { "specialty_deadshot", "specialty_fastreload", "1500", "specialty_predator_missile", "PORT_PERK_DEAD", "Deadshot Daiquiri", "Aiming goes to the head, and\nguns kick less.", true },
-        { "specialty_rof", "specialty_deadshot", "2000", "specialty_precision_airstrike", "PORT_PERK_TAP", "Double Tap", "Fire a third faster, and each\nbullet does double damage.", true },
-        { "specialty_specialgrenade", "specialty_rof", "2000", "weapon_fraggrenade", "PORT_PERK_PHD", "PhD Flopper", "Your own blasts and falls do not\nhurt. Other blasts do half.", true },
-        { "specialty_fraggrenade", "specialty_specialgrenade", "2000", "specialty_nuke", "PORT_PERK_CHERRY", "Electric Cherry", "Reloading shocks those near you,\nmore the emptier the magazine.", true },
-        { "specialty_tombstone", "specialty_fraggrenade", "2000", "hud_destructibledeathicon", "PORT_PERK_TOMB", "Tombstone Soda", "Two players: bleed out, and you\nget up once with all you had.", true },
-        { "specialty_whoswho", "specialty_tombstone", "2000", "hint_health", "PORT_PERK_WHO", "Who's Who", "Go down, and get up as a double\nto revive your own body. Once.", true },
-        { "specialty_armorvest", "specialty_whoswho", "2500", "equipment_body_armor", "PORT_PERK_JUGG", "Juggernog", "Two and a half times the health,\nonce your armor is gone.", true },
-        { "specialty_vulture", "specialty_armorvest", "3000", "waypoint_ammo", "PORT_PERK_VULTURE", "Vulture Aid", "Enemies you kill may drop\nammo or money.", true },
-        { "specialty_twoprimaries", "specialty_vulture", "4000", "specialty_carepackage", "PORT_PERK_MULE", "Mule Kick", "Carry a third gun.", true },
+        { "specialty_deadshot", "specialty_fastreload", "1500", "specialty_ironlungs", "PORT_PERK_DEAD", "Deadshot Daiquiri", "Aiming goes to the head, and\nguns kick less.", true },
+        { "specialty_rof", "specialty_deadshot", "2000", "specialty_stopping_power", "PORT_PERK_TAP", "Double Tap", "Fire a third faster, and each\nbullet does double damage.", true },
+        { "specialty_specialgrenade", "specialty_rof", "2000", "specialty_blastshield", "PORT_PERK_PHD", "PhD Flopper", "Your own blasts and falls do not\nhurt. Other blasts do half.", true },
+        { "specialty_fraggrenade", "specialty_specialgrenade", "2000", "specialty_hardline", "PORT_PERK_CHERRY", "Electric Cherry", "Reloading shocks those near you,\nmore the emptier the magazine.", true },
+        { "specialty_tombstone", "specialty_fraggrenade", "2000", "specialty_finalstand", "PORT_PERK_TOMB", "Tombstone Soda", "Two players: bleed out, and you\nget up once with all you had.", true },
+        { "specialty_whoswho", "specialty_tombstone", "2000", "specialty_coldblooded", "PORT_PERK_WHO", "Who's Who", "Go down, and get up as a double\nto revive your own body. Once.", true },
+        { "specialty_armorvest", "specialty_whoswho", "2500", "specialty_juiced", "PORT_PERK_JUGG", "Juggernog", "Two and a half times the health,\nonce your armor is gone.", true },
+        { "specialty_vulture", "specialty_armorvest", "3000", "specialty_scavenger", "PORT_PERK_VULTURE", "Vulture Aid", "Enemies you kill may drop\nammo or money.", true },
+        { "specialty_twoprimaries", "specialty_vulture", "4000", "specialty_twoprimaries", "PORT_PERK_MULE", "Mule Kick", "Carry a third gun.", true },
     };
     // Two of the title's own do what two of those do: they take the name and the price.
     constexpr struct { const char* ref; const char* price; const char* key; const char* name; const char* about; } kSame[] = {
         { "specialty_fastreload", "3000", "PORT_PERK_SPEED", "Speed Cola", "Sleight of Hand: reload in\nhalf the time." },
         { "specialty_longersprint", "2000", "PORT_PERK_STAMIN", "Stamin-Up", "Extreme Conditioning: sprint for\nlonger, and move a little faster." },
     };
-    constexpr uint32_t kRof = 1u << 2, kVest = 1u << 9, kBlast = 1u << 11;
+    constexpr uint32_t kRof = 1u << 2, kVest = 1u << 9, kBlast = 1u << 11, kAim = 1u << 6;
+    constexpr const char* kAimName = "specialty_exposeenemy";       // Deadshot's to the program, which has this name and does nothing with it
     const char* Icon(const Item& item) { return item.icon; }
 
     std::mutex g_lock;
@@ -353,7 +355,7 @@ int shop_more::Damage(int much, uint32_t means, uint32_t hit, uint32_t by, bool 
 static bool Known(const uint8_t* base, uint32_t name)
 {
     const std::string text = At(base, name);
-    return std::any_of(std::begin(kItems), std::end(kItems), [&](const Item& item) { return item.perk && text == item.ref; });
+    return text == kAimName || std::any_of(std::begin(kItems), std::end(kItems), [&](const Item& item) { return item.perk && text == item.ref; });
 }
 GUEST_HOOK(T_PerkInTable)       // (name, where its number goes) -> whether it is there
 {
@@ -366,12 +368,39 @@ GUEST_HOOK(T_PerkKind)          // (name) -> the word for its kind, empty for no
     GUEST_ORIG(T_PerkKind)(ctx, base);
 }
 
+// Deadshot, as Black Ops II has it: the title's own aim assist goes to the head. This gives it the place of a tag of who may be aimed at; its
+// own is j_spine4, and the head's is two further in the same list.
+GUEST_HOOK(T_AimAssist_TagPlace)        // (local client, who, tag, where the place goes) -> whether there is one
+{
+    const uint32_t state = T_DATA_Cg + ctx.r3.u32 * T_CG_BYTES + T_CG_PLAYER_STATE;
+    if (ctx.r5.u32 != PPC_LOAD_U16(T_DATA_AIM_TAGS + 4) || !(PPC_LOAD_U32(state + T_PLAYER_PERKS) & kAim)) { GUEST_ORIG(T_AimAssist_TagPlace)(ctx, base); return; }
+    ctx.r5.u64 = PPC_LOAD_U16(T_DATA_AIM_TAGS + 8);
+    GUEST_ORIG(T_AimAssist_TagPlace)(ctx, base);
+}
+
+// The title's turn to who is nearly in the sights as they come up. It has an option for that, and Survival has every gun's range for it
+// times 0; who holds Deadshot has it with the gun's own range, whatever the option says.
+GUEST_HOOK(T_AimAssist_AutoAim)         // (input, output)
+{
+    const uint32_t state = T_DATA_Cg + PPC_LOAD_U32(ctx.r3.u32 + 44) * T_CG_BYTES + T_CG_PLAYER_STATE;
+    if (!(PPC_LOAD_U32(state + T_PLAYER_PERKS) & kAim)) { GUEST_ORIG(T_AimAssist_AutoAim)(ctx, base); return; }
+    const uint32_t scale = PPC_LOAD_U32(T_DATA_AutoAimRangeDvar) + 8, times = PPC_LOAD_U32(scale);
+    PPC_STORE_U32(scale, 0x3F800000u);
+    uint8_t was[4];
+    for (uint32_t i = 0; i < 4; i++) { was[i] = PPC_LOAD_U8(T_DATA_AutoAimOption + i * T_PROFILE_BYTES); PPC_STORE_U8(T_DATA_AutoAimOption + i * T_PROFILE_BYTES, 1); }
+    GUEST_ORIG(T_AimAssist_AutoAim)(ctx, base);
+    for (uint32_t i = 0; i < 4; i++) PPC_STORE_U8(T_DATA_AutoAimOption + i * T_PROFILE_BYTES, was[i]);
+    PPC_STORE_U32(scale, times);
+}
+
 std::string shop_more::Main()
 {
     if (!g_match.perks) return {};
     std::string text;
     for (const Item& item : kItems)
         if (item.perk) text += std::string("    precacheshader( \"") + Icon(item) + "\" );\n    precachestring( &\"" + item.key + "_TAKE\" );\n";
+    text += "    precachemodel( \"weapon_scavenger_grenadebag\" );\n    level._effect[\"more_cash\"] = loadfx( \"props/cash_player_drop\" );\n"
+            "    level._effect[\"more_shock\"] = loadfx( \"explosions/powerlines_b\" );\n";
     for (const auto& item : kSame) text += std::string("    precachestring( &\"") + item.key + "_TAKE\" );\n";
     return text;
 }
@@ -477,7 +506,7 @@ more_known( ref )
     return ref != "specialty_deadshot" && ref != "specialty_tombstone" && ref != "specialty_whoswho" && ref != "specialty_vulture";
 }
 
-// To this player only: the title prints for both.
+// To this player only: the title prints for both. The looks are those of its own hints (hintprint).
 more_say( text )
 {
     self endon( "death" );
@@ -486,15 +515,19 @@ more_say( text )
     if ( isdefined( self.more_said ) )
         self.more_said destroy();
 
-    self.more_said = newclienthudelem( self );
+    self.more_said = maps\_hud_util::createclientfontstring( "default", 2 );
     self.more_said.alignx = "center";
     self.more_said.aligny = "middle";
     self.more_said.horzalign = "center";
     self.more_said.vertalign = "middle";
-    self.more_said.y = 70;
-    self.more_said.fontscale = 1.4;
-    self.more_said.font = "objective";
+    self.more_said.x = 0;
+    self.more_said.y = -68;
+    self.more_said.foreground = 0;
+    self.more_said.hidewheninmenu = 1;
     self.more_said settext( text );
+    self.more_said.alpha = 0;
+    self.more_said fadeovertime( 0.5 );
+    self.more_said.alpha = 0.95;
     self endon( "more_say" );
     wait 4;
     self.more_said fadeovertime( 0.5 );
@@ -573,7 +606,6 @@ more_perks()
 
     self thread more_health();
     self thread more_shock();
-    self thread more_aim();
     self thread more_tombstone();
     self thread more_double();
 
@@ -633,9 +665,35 @@ more_apply()
             self setmovespeedscale( 1 );
 
         if ( self more_has( "specialty_deadshot" ) )
+        {
+            self setperk( "specialty_exposeenemy", 1, 0 );
             self player_recoilscaleon( 50 );
+        }
         else
+        {
+            self unsetperk( "specialty_exposeenemy", 1 );
             self player_recoilscaleoff();
+        }
+    }
+
+    // Mule Kick's gun goes with it.
+    if ( isdefined( self.more_third ) && !self more_has( "specialty_twoprimaries" ) )
+    {
+        gun = self.more_third;
+        self.more_third = undefined;
+
+        have = self getweaponslistprimaries();
+
+        if ( have.size > 2 && self hasweapon( gun ) )
+        {
+            held = self getcurrentweapon() == gun;
+            self takeweapon( gun );
+
+            have = self getweaponslistprimaries();
+
+            if ( held )
+                self switchtoweapon( have[0] );
+        }
     }
 
     self notify( "more_applied" );
@@ -718,7 +776,7 @@ more_shock()
             if ( !isdefined( one ) || !isalive( one ) || distance( one.origin, self.origin ) > 64 + 128 * empty )
                 continue;
 
-            playfx( level._effect["claymore_disabled"], one.origin + ( 0, 0, 40 ) );
+            playfx( level._effect["more_shock"], one.origin + ( 0, 0, 40 ) );
             one dodamage( int( 30 + 335 * empty ), self.origin, self, self );
         }
 
@@ -741,50 +799,6 @@ more_lose( ref )
     }
 
     self more_apply();
-}
-
-// Deadshot: as the sights come up, the aim goes to the head of who is nearly in them, as Black Ops II's does with its aim assist.
-more_aim()
-{
-    self endon( "death" );
-
-    for (;;)
-    {
-        while ( self playerads() < 0.1 )
-            wait 0.05;
-
-        if ( self more_has( "specialty_deadshot" ) && !maps\_utility::is_player_down( self ) )
-        {
-            best = undefined;
-            near = 0.985;
-            eye = self geteye();
-
-            foreach ( one in getaispeciesarray( "axis", "all" ) )
-            {
-                if ( !isdefined( one ) || !isalive( one ) || distance( one.origin, eye ) > 2000 )
-                    continue;
-
-                dot = vectordot( vectornormalize( one geteye() - eye ), anglestoforward( self getplayerangles() ) );
-
-                if ( dot > near && sighttracepassed( eye, one geteye(), 0, self ) )
-                {
-                    near = dot;
-                    best = one;
-                }
-            }
-
-            for ( i = 0; i < 5 && isdefined( best ) && isalive( best ) && self playerads() > 0; i++ )
-            {
-                now = self getplayerangles();
-                to = vectortoangles( best geteye() - self geteye() );
-                self setplayerangles( ( now[0] + angleclamp180( to[0] - now[0] ) * 0.5, now[1] + angleclamp180( to[1] - now[1] ) * 0.5, now[2] ) );
-                wait 0.05;
-            }
-        }
-
-        while ( self playerads() > 0.1 )
-            wait 0.05;
-    }
 }
 
 // Tombstone: Black Ops II leaves what one had where one bled out. Here that ends the match for both, so one gets up instead, once.
@@ -880,11 +894,17 @@ more_body()
     mark.alpha = 0.9;
     mark setshader( "hint_health", 14, 14 );
     mark setwaypoint( 1, 1, 0 );
-    self thread more_say( "Go back to your body and hold [{+activate}] within 45 seconds" );
+    mark.color = ( 1, 1, 0.2 );
+    self thread more_say( "Go back to your body and hold [{+activate}]" );
     away = 0;
     done = 0;
+    bar = undefined;
+    clock = maps\_hud_util::createclienttimer( "hudsmall", 1.2 );
+    clock maps\_hud_util::setpoint( "CENTER", undefined, 0, level.revive_hud_base_offset );
+    clock.hidewheninmenu = 1;
+    clock settimer( 44 );
 
-    for ( left = 45; left > 0 && done < 1.5; left = left - 0.05 )
+    for ( left = 45; left > 0 && done < 3; left = left - 0.05 )
     {
         wait 0.05;
 
@@ -895,16 +915,34 @@ more_body()
             away = 1;
 
         if ( away && distance( self.origin, at ) < 72 && self usebuttonpressed() && !maps\_utility::is_player_down( self ) )
+        {
+            if ( !isdefined( bar ) )
+                bar = maps\_hud_util::createclientprogressbar( self, level.revive_hud_base_offset + level.revive_bar_offset );
+
             done = done + 0.05;
+            bar maps\_hud_util::updatebar( done / 3 );
+        }
         else
+        {
             done = 0;
+
+            if ( isdefined( bar ) )
+            {
+                bar maps\_hud_util::destroyelem();
+                bar = undefined;
+            }
+        }
     }
 
+    if ( isdefined( bar ) )
+        bar maps\_hud_util::destroyelem();
+
+    clock destroy();
     mark destroy();
     body delete();
     self.more_body = undefined;
 
-    if ( done < 1.5 )
+    if ( done < 3 )
     {
         self thread more_say( "Your body is gone, and its guns and perks with it" );
         self more_lose( "" );
@@ -931,7 +969,7 @@ more_body()
     self more_lose( "specialty_whoswho" );
 }
 
-// Vulture Aid: one in three killed leaves something for who has it, and only that player sees it.
+// Vulture Aid: one in three killed leaves something for who has it.
 more_drops()
 {
     self waittill( "death", by );
@@ -945,22 +983,26 @@ more_drops()
 more_drop( at, money )
 {
     self endon( "death" );
-    mark = newclienthudelem( self );
-    mark.x = at[0];
-    mark.y = at[1];
-    mark.z = at[2] + 16;
-    mark.alpha = 0.9;
+    bag = spawn( "script_model", at + ( 0, 0, 2 ) );
+    bag setmodel( "weapon_scavenger_grenadebag" );
+    bag.angles = ( 0, randomint( 360 ), 0 );
+    bag notsolid();
 
     if ( money )
-        mark setshader( "difficulty_star", 10, 10 );
-    else
-        mark setshader( "waypoint_ammo", 10, 10 );
-
-    mark setwaypoint( 1, 1, 0 );
+        playfx( level._effect["more_cash"], at + ( 0, 0, 12 ) );
 
     for ( left = 20; left > 0; left = left - 0.1 )
     {
         wait 0.1;
+
+        // What is about to go blinks.
+        if ( left < 5 )
+        {
+            if ( int( left * 4 ) % 2 )
+                bag hide();
+            else
+                bag show();
+        }
 
         if ( distance( self.origin, at ) > 60 || maps\_utility::is_player_down( self ) )
             continue;
@@ -984,7 +1026,7 @@ more_drop( at, money )
         break;
     }
 
-    mark destroy();
+    bag delete();
 }
 
 // Mule Kick: a gun bought beside two others takes the place of none.
@@ -1007,6 +1049,7 @@ more_gun( ref )
 
     if ( have.size == 2 && self more_has( "specialty_twoprimaries" ) )
     {
+        self.more_third = ref;
         self giveweapon( ref );
         self maps\_so_survival_armory::give_ammo_max( ref );
         self switchtoweapon( ref );

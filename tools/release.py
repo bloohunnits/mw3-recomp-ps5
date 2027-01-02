@@ -2,7 +2,7 @@
 """Packs the built app into a zip that can be shared: only the files on the list below, so nothing made from a disc can slip in. Usage: release.py <version> [disc image or folder with its files, to check that none of its data is in the zip]. GPL-3.0-or-later."""
 import hashlib,json,os,re,sys,zipfile
 R=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); A=R+'/out/PPSA99134/'; V=sys.argv[1]; OUT=R+'/out/MW3Recomp-PS5-%s.zip'%V
-KIT='MW3.toml args.txt disc.sha256 font.raw game.ld game.map game_glue.o headers.pack ppc_context.h shared_head.h version.txt'.split()
+KIT='MW3.toml args.txt disc.sha256 font.raw game.ld game.map game_glue.o headers.pack hd_net.raw ppc_context.h shared_head.h version.txt'.split()
 APP=['eboot.bin','setup.bin','sce_module/libc.prx','sce_sys/param.json','sce_sys/icon0.png','sce_sys/pic0.dds','sce_sys/pic1.dds']+['kit/'+f for f in KIT]
 APP+=[f for f in ('sce_sys/snd0.at9',) if os.path.exists(A+f)]   # only there with your own look
 TEXT=['LICENSE','NOTICE.md']+[os.path.relpath(d+'/'+f,R) for d,_,fs in sorted(os.walk(R+'/licenses')) for f in sorted(fs) if f.endswith('.txt')]

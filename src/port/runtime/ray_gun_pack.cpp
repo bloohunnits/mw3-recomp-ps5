@@ -221,22 +221,7 @@ namespace
     // The materials as the title's: copied to their places and into the renderer's list. The title makes the list anew with a level.
     void Materials(uint8_t* base, uint32_t records)
     {
-        for (uint32_t i = 0; i < ThePack()->materials.size(); i++)
-        {
-            const uint32_t at = g_places[i], sort = kFirstSort + i;
-            uint8_t now[kMaterialBytes];
-            std::memcpy(now, base + records + ThePack()->materials[i], kMaterialBytes);
-            uint64_t word; std::memcpy(&word, now + 8, 8);
-            word = __builtin_bswap64(word);
-            word = __builtin_bswap64((word & ~(0xFFFull << 29)) | uint64_t(sort) << 29);
-            std::memcpy(now + 8, &word, 8);
-            if (std::memcmp(base + at, now, kMaterialBytes)) std::memcpy(base + at, now, kMaterialBytes);
-            PPC_STORE_U32(kBySort + sort * 12, 0x10000u | (at - kMaterials) / kMaterialBytes);
-            PPC_STORE_U16(kDrawn + sort * 2, uint16_t((at - kMaterials) / kMaterialBytes));
-            PPC_STORE_U8(kKeys + sort, now[5]);
-            PPC_STORE_U32(kBySort + sort * 12 + 4, 0);
-            PPC_STORE_U32(kBySort + sort * 12 + 8, 0);
-        }
+        for (uint32_t i = 0; i < ThePack()->materials.size(); i++) game_material::Put(base, g_places[i], base + records + ThePack()->materials[i], kFirstSort + i);
     }
 
     // A surface's own triangles, points and lists by bone: +00 its flags, +02 points, +04 triangles, +08 the points' scale, +1C the points
@@ -313,6 +298,26 @@ namespace
         return model;
     }
 }
+
+std::vector<uint32_t> game_material::Places(uint8_t* base, uint32_t count) { return ::Places(base, count, kFree, kMaterials, kMaterialBytes, kMaterialCount); }
+
+void game_material::Put(uint8_t* base, uint32_t at, const uint8_t* record, uint32_t sort)
+{
+    uint8_t now[kMaterialBytes];
+    std::memcpy(now, record, kMaterialBytes);
+    uint64_t word; std::memcpy(&word, now + 8, 8);
+    word = __builtin_bswap64(word);
+    word = __builtin_bswap64((word & ~(0xFFFull << 29)) | uint64_t(sort) << 29);
+    std::memcpy(now + 8, &word, 8);
+    if (std::memcmp(base + at, now, kMaterialBytes)) std::memcpy(base + at, now, kMaterialBytes);
+    PPC_STORE_U32(kBySort + sort * 12, 0x10000u | (at - kMaterials) / kMaterialBytes);
+    PPC_STORE_U16(kDrawn + sort * 2, uint16_t((at - kMaterials) / kMaterialBytes));
+    PPC_STORE_U8(kKeys + sort, now[5]);
+    PPC_STORE_U32(kBySort + sort * 12 + 4, 0);
+    PPC_STORE_U32(kBySort + sort * 12 + 8, 0);
+}
+
+bool game_material::Listed(uint8_t* base, uint32_t at, uint32_t sort) { return PPC_LOAD_U32(kBySort + sort * 12) == (0x10000u | (at - kMaterials) / kMaterialBytes); }
 
 bool ray_gun::pack::Bring(uint8_t* base, uint32_t pistol, const Find& find)
 {
@@ -406,7 +411,7 @@ bool ray_gun::pack::Bring(uint8_t* base, uint32_t pistol, const Find& find)
 void ray_gun::pack::Keep(uint8_t* base)
 {
     const uint32_t records = g_records.load(std::memory_order_acquire);
-    if (!records || g_places.empty() || PPC_LOAD_U32(kBySort + kFirstSort * 12) == (0x10000u | (g_places[0] - kMaterials) / kMaterialBytes)) return;
+    if (!records || g_places.empty() || game_material::Listed(base, g_places[0], kFirstSort)) return;
     LOGI("ray gun: its materials are put back in the level's list");
     Materials(base, records);
 }
@@ -468,6 +473,11 @@ void ray_gun::pack::Weapon(uint8_t* base, uint32_t record, uint32_t def)
         else if (bytes == 2) PPC_STORE_U16(in[what] + at, uint16_t(value));
         else PPC_STORE_U32(in[what] + at, value);
     }
+    // Black Ops II's times for the moves the pistol has its own for: to and from a sprint and its step, and the first time the gun is drawn.
+    constexpr uint32_t kTimes[][2] = { { 0x2B0, 200 }, { 0x2B4, 600 }, { 0x2B8, 200 }, { 0x2A8, 500 }, { 0x2AC, 250 } };
+    for (const auto& [at, ms] : kTimes) PPC_STORE_U32(def + at, ms);
+    PPC_STORE_U32(record + 0x94, 1900); PPC_STORE_U32(record + 0x98, 1900);
+    if (const uint32_t first = At(kMove, "raygun_first_raise")) PPC_STORE_U32(moves + 14 * 4, PPC_LOAD_U32(first)); else LOGW("ray gun: no first draw");
 }
 #endif
 #endif

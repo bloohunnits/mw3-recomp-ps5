@@ -23,6 +23,8 @@ Rows in amber need a restart. When you leave the page, the game asks whether to 
 | Shadow detail | How finely shadows are drawn |
 | Smooth shadow edges | Removes the dots along shadow edges |
 | Texture filtering | Ground and walls seen at a slant |
+| Textures | Original, or HD once [HD textures](#hd-textures) are made |
+| HD textures | Makes them on your PS5, from your own disc |
 | Aiming blur | Blurs what is out of focus |
 | Play with friends | Off: nothing is sent over the internet |
 | Everything unlocked | On: every Survival map and shop item from the start. Off: your own rank opens them, as in the original. Your real rank is kept either way |
@@ -50,6 +52,17 @@ Rows in amber need a restart. When you leave the page, the game asks whether to 
 
 With a friend, both of you need the same version and the same add-on. If something differs, the game says what it is.
 If both players pause, the match stands still until one of you goes on.
+
+## HD textures
+
+Optional: skip this if you just want to play. Your PS5 can make sharper copies of the game's own textures, from your own disc. Nothing to download, and nothing is made unless you ask for it. They keep the look and the wear of the originals, only finer.
+
+1. In **PS5 Settings**, **Graphics**, set **HD textures** to **Make them now**, leave the page and say yes.
+2. The game closes and the PS5 makes them. It takes about 55 minutes for every Survival map, and about 8 GB of space.
+3. Want to play? Hold Circle to stop. What is finished is kept and used, and **HD textures** in the same menu goes on from there. If the PS5 loses power or the app is closed, it goes on by itself the next time you open it.
+4. Set **Textures** to **HD**. It stays off until you do, and you can switch back at any time.
+
+They are kept in `/data/mw3/hd-textures`, outside the app, so an update or a new install finds them and does not make them again. Only you see them: your friend does not need them to play with you. Do not share them, they are made from your disc.
 
 ## More perks and armor
 

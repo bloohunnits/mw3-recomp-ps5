@@ -1,0 +1,17 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+shared vec2 g_sum[64];
+void main()     // one group of 64 for each of the four
+{
+    const uint group = gl_WorkGroupID.x, n = (W + 15) / 16 * H; vec2 sum = vec2(0);
+    for (uint i = gl_LocalInvocationIndex; i < n; i += 64) sum += S[4 + group * n + i].xy;
+    g_sum[gl_LocalInvocationIndex] = sum / float(W * H * 16);
+    barrier();
+    if (gl_LocalInvocationIndex == 0)
+    {
+        vec2 all = vec2(0); for (uint i = 0; i < 64; i++) all += g_sum[i];
+        S[group] = vec4(all.x, inversesqrt(max(all.y - all.x * all.x, 0.0) + 1e-5), 0, 0);
+    }
+}

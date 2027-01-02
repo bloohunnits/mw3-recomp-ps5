@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace gpu { struct TextureData; }
 
@@ -32,4 +33,13 @@ namespace ray_gun::pack
     void Keep(uint8_t* base);                   // its materials in the level's list, once a frame
     void Weapon(uint8_t* base, uint32_t record, uint32_t definition);   // the copied weapon given the gun's moves, sounds, effects, numbers
     bool Faces(uint32_t indices);                                       // whether these are the metal's triangles
+}
+
+// A material of our own among the title's: at one of its free places, and in the renderer's list by a number the title does not reach
+// (4000 to 4094; the Ray Gun's are from 4000, the perks' icons from 4070).
+namespace game_material
+{
+    std::vector<uint32_t> Places(uint8_t* base, uint32_t count);
+    void Put(uint8_t* base, uint32_t at, const uint8_t* record, uint32_t sort);
+    bool Listed(uint8_t* base, uint32_t at, uint32_t sort);       // the title lays the list anew with a level
 }

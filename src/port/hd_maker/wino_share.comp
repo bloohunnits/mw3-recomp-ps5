@@ -1,0 +1,32 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// The products: 32 tiles of 8 slices in each group, whose inputs and weights are read once into the group's own memory (as ncnn does it).
+layout(constant_id = 0) const uint IN = 16;
+layout(constant_id = 1) const uint OUT = 16;
+layout(local_size_x = 8, local_size_y = 4) in;      // x: four tiles each, y: two slices each
+layout(std430, binding = 4) readonly buffer Turned { V T[]; };
+layout(std430, binding = 5) writeonly buffer Made { V M[]; };
+layout(std430, binding = 6) readonly buffer Turned3 { V G[]; };
+shared V s_[4 * 32]; shared V k_[4 * 32];       // four slices in at a time
+void main()
+{
+    const uint tiles = W * H / 16, lx = gl_LocalInvocationID.x, ly = gl_LocalInvocationID.y, me = gl_LocalInvocationIndex, f = gl_WorkGroupID.z, t0 = gl_WorkGroupID.x * 32, o0 = gl_WorkGroupID.y * 8;
+    V r[8] = V[8](V(0), V(0), V(0), V(0), V(0), V(0), V(0), V(0));
+    for (uint i = 0; i < IN; i += 4)
+    {
+        // each of the 32 reads four dots in a row of one slice, and one slice's four columns for one slice out
+        const uint from = (f * IN + i + ly) * tiles + t0 + lx * 4, w = weights + ((f * OUT + o0 + lx) * IN + i + ly) * 4;
+        [[unroll]] for (uint p = 0; p < 4; p++) { s_[me * 4 + p] = T[from + p]; k_[me * 4 + p] = G[w + p]; }
+        barrier();
+        [[unroll]] for (uint j = 0; j < 4; j++)
+        {
+            const uint a = (j * 8 + ly * 2) * 4, b = a + 4, q = (j * 8 + lx) * 4;
+            const V a0 = k_[a], a1 = k_[a + 1], a2 = k_[a + 2], a3 = k_[a + 3], b0 = k_[b], b1 = k_[b + 1], b2 = k_[b + 2], b3 = k_[b + 3];
+            [[unroll]] for (uint p = 0; p < 4; p++) { const V s = s_[q + p]; r[p] = fma(a0, s.xxxx, fma(a1, s.yyyy, fma(a2, s.zzzz, fma(a3, s.wwww, r[p])))); r[p + 4] = fma(b0, s.xxxx, fma(b1, s.yyyy, fma(b2, s.zzzz, fma(b3, s.wwww, r[p + 4])))); }
+        }
+        barrier();
+    }
+    const uint t = t0 + lx * 4, to = (f * OUT + o0 + ly * 2) * tiles + t;
+    [[unroll]] for (uint p = 0; p < 4; p++) if (t + p < tiles) { M[to + p] = r[p]; M[to + tiles + p] = r[p + 4]; }
+}

@@ -9,6 +9,8 @@ extern "C" {
 #include "disc.h"
 #include "loading.h"
 #include "screen.h"
+#include "hd_make.h"
+#include "hd_net.h"
 
 #include <string>
 std::string Convert(const std::string&, const std::string&); std::string WriteShared(const std::string&, const std::string&);
@@ -34,6 +36,12 @@ std::string Convert(const std::string&, const std::string&); std::string WriteSh
 extern "C" {
 int sceKernelUsleep(unsigned);
 int sceSystemServiceHideSplashScreen(void);
+int sceSystemServicePowerTick(void);
+int sceUserServiceInitialize(const void*);
+int sceUserServiceGetInitialUser(int*);
+int scePadInit(void);
+int scePadOpen(int, int, int, const void*);
+int scePadReadState(int, void*);
 int sceKernelSendNotificationRequest(int, void*, size_t, int);
 int sceSystemServiceLoadExec(const char*, const char* const*);
 size_t sceKernelGetDirectMemorySize(void);
@@ -58,7 +66,7 @@ static bool Send(int c, const void* d, size_t n) { for (auto p = static_cast<con
 static std::mutex g_picture; static std::vector<uint32_t> g_shown;
 // What the screen says. The worker changes it, the picture's thread shows it.
 struct Status { std::string title, line, note; double from = 0, to = 0, since = 0, takes = 1; bool bar = true, stopped = false; };
-static std::mutex g_status_lock; static Status g_status; static std::atomic<double> g_exact{-1};
+static std::mutex g_status_lock; static Status g_status; static std::atomic<double> g_exact{-1}; static std::atomic<bool> g_from_zero{false};
 static void Show(const Status& s) { std::lock_guard l(g_status_lock); g_status = s; g_status.since = Now(); g_exact = -1; }
 static std::string Left(double seconds) { return seconds > 90 ? "About " + std::to_string(int(seconds / 60 + .5)) + " minutes left." : seconds > 45 ? "About a minute left." : "Less than a minute left."; }
 static std::atomic<double> g_left{0};                                                   // seconds after this step
@@ -68,7 +76,7 @@ static void* Picture(void*) {
     const double t = Now(); Status s; { std::lock_guard l(g_status_lock); s = g_status; }
     // A step without its own count moves by the clock: evenly for the time it usually takes, slower and slower after that, never past its end.
     const double k = (t - s.since) / s.takes, part = g_exact >= 0 ? double(g_exact) : k < .9 ? k : 1 - .1 * std::exp(-(k - .9) * 10 * .5), want = s.from + (s.to - s.from) * part;
-    shown = s.bar ? std::max(shown, want) : 0; std::string note = s.note; if (note.empty()) note = "This only happens once. " + Left(g_left + s.takes * std::max(0., 1 - part));
+    if (g_from_zero.exchange(false)) shown = 0; shown = s.bar ? std::max(shown, want) : 0; std::string note = s.note; if (note.empty()) note = "This only happens once. " + Left(g_left + s.takes * std::max(0., 1 - part));
     const LoadingText text{s.title.c_str(), s.line.c_str(), note.c_str(), s.bar ? float(shown) : -1.f, s.stopped};
     const uint32_t* p = loading_draw(t, &text); screen_show(p); if (!g_shown.empty()) { std::lock_guard l(g_picture); memcpy(g_shown.data(), p, g_shown.size() * 4); }
     const double rest = 1 / 30. - (Now() - t); if (rest > 0) sceKernelUsleep(unsigned(rest * 1e6));
@@ -128,12 +136,51 @@ static void* Compile(void* index) {
   fast_heap_leave(); return nullptr;
 }
 static void LinkSays(const char* t) { Say("linker: %s", t); }
+// ---- the HD textures, when the game's settings asked for them
+static const char* const kAsked = "/app0/make_hd.txt"; static std::atomic<bool> g_enough{false};
+static void* Pad(void*) {       // Circle held for a second: the player would rather play
+  int user = 0; sceUserServiceInitialize(nullptr); if (sceUserServiceGetInitialUser(&user) || scePadInit() < 0) { Say("no controller"); return nullptr; } const int pad = scePadOpen(user, 0, 0, nullptr); if (pad < 0) { Say("no controller: 0x%08x", pad); return nullptr; }
+  for (int held = 0;; sceKernelUsleep(50000)) { alignas(16) uint32_t d[256] = {}; { const int no = scePadReadState(pad, d); static int last = 1; if (no != last) { last = no; Say("controller: 0x%08x, connected %d", no, int(reinterpret_cast<uint8_t*>(d)[76])); } held = !no && (d[0] & 0x2000) ? held + 1 : 0; if (held == 20) { Say("Circle held"); g_enough = true; } } }
+}
+static std::string Chip(VkInstance& in, VkPhysicalDevice& p, VkDevice& d, VkQueue& q, uint32_t& family) {
+  VkApplicationInfo a{VK_STRUCTURE_TYPE_APPLICATION_INFO}; a.apiVersion = VK_API_VERSION_1_2; VkInstanceCreateInfo i{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; i.pApplicationInfo = &a; if (!hd_maker::LoadFirst()) return "driver"; if (const int no = vkCreateInstance(&i, nullptr, &in)) return "instance " + std::to_string(no); if (!hd_maker::Load(in)) return "driver functions";
+  uint32_t n = 1; if (vkEnumeratePhysicalDevices(in, &n, &p) < 0 || !n) return "no chip"; VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES}; VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES}; f11.pNext = &f12;
+  VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f.pNext = &f11; vkGetPhysicalDeviceFeatures2(p, &f); if (!f12.shaderFloat16 || !f11.storageBuffer16BitAccess) return "no 16 bit numbers";
+  VkQueueFamilyProperties qf[8]; n = 8; vkGetPhysicalDeviceQueueFamilyProperties(p, &n, qf); family = 0; while (family < n && !(qf[family].queueFlags & VK_QUEUE_COMPUTE_BIT)) family++; if (family == n) return "no queue";
+  f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES}; f12.shaderFloat16 = 1; f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES}; f11.pNext = &f12; f11.storageBuffer16BitAccess = 1; const float one = 1; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; qi.queueFamilyIndex = family; qi.queueCount = 1; qi.pQueuePriorities = &one;
+  VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pNext = &f11; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; if (const int no = vkCreateDevice(p, &di, nullptr, &d)) return "device " + std::to_string(no); vkGetDeviceQueue(d, family, 0, &q); return "";
+}
+static void MakeHd(const std::string& from) {
+  const std::string asked = Read(kAsked), folder = asked.substr(0, asked.find('\n')); if (folder.empty()) return; mkdir("/data/mw3", 0777);
+  // The request stays until all is made or the player stops: after a power cut or a closed app, the next start goes on. Not for ever: three starts that made nothing, and the game starts instead.
+  const size_t line = asked.find('\n'); const int tries = line == std::string::npos ? 0 : atoi(asked.c_str() + line + 1); struct Once { ~Once() { remove(kAsked); } } once; if (tries >= 3) { Say("HD TEXTURES: given up after %d starts", tries); return; }
+  const auto mark = [&](int n) { const std::string t = folder + "\n" + std::to_string(n) + "\n"; Put(kAsked, t.data(), t.size()); }; mark(tries + 1);
+  loading_show(kMaps); Show({"Making HD textures", "Getting ready", "Hold Circle to stop and play. It goes on from here next time.", 0, 0, 0, 1}); g_from_zero = true; pthread_t t; pthread_create(&t, nullptr, Pad, nullptr);
+  const auto sorry = [](const std::string& why) { Say("HD TEXTURES: %s", why.c_str()); Show({"HD textures are not finished", why, "What was made is kept. The game starts in a moment.", 0, 0, 0, 1, false, true}); sceKernelUsleep(9000000); };
+  VkInstance in = VK_NULL_HANDLE; VkPhysicalDevice p; VkDevice d; VkQueue q; uint32_t family; if (const std::string why = Chip(in, p, d, q, family); !why.empty()) { sorry("The graphics chip can't be used (" + why + ")."); return; }
+  const std::string w = Read(kKit + "/hd_net.raw"); std::string why; auto net = w.empty() ? nullptr : hd_maker::Net::Make(p, d, q, family, std::vector<uint8_t>(w.begin(), w.end()), why); if (!net) { sorry("The graphics chip can't be used (" + (w.empty() ? "hd_net.raw is missing" : why) + ")."); return; }
+  
+  net->blocksAtOnce = 7; if (access("/app0/hd_times.txt", F_OK) == 0) { std::vector<float> x(288 * 288 * 4); for (size_t i = 0; i < x.size(); i++) x[i] = float(i * 2654435761u >> 24 & 255) / 255; for (int i = 0; i < 2; i++) Say("TIMES %s", net->Times(x.data(), 288, 288).c_str()); net->seconds = 0; } Say("HD textures into %s", folder.c_str()); const double t0 = Now(); double first = -1, told = 0;
+  hd_maker::Disc disc{[&](const std::string& n) -> uint64_t { std::string f; uint64_t at, size; return disc::Where(from, n, f, at, size) ? size : 0; },
+    [&](const std::string& n, uint64_t at, uint64_t bytes, std::vector<uint8_t>& to) {
+      static std::string name, file; static uint64_t start, size; static FILE* f = nullptr; if (n != name) { if (f) fclose(f); f = nullptr; name.clear(); if (!disc::Where(from, n, file, start, size) || !(f = fopen(file.c_str(), "rb"))) return false; name = n; }
+      to.resize(bytes); return at + bytes <= size && !fseeko(f, off_t(start + at), SEEK_SET) && fread(to.data(), 1, bytes, f) == bytes; }};
+  const std::string end = hd_maker::Make(disc, folder, *net, 8, [&](const hd_maker::Progress& g) {
+    static uint32_t had = ~0u; if (had == ~0u) had = g.made; else if (had != ~1u && g.made > had) { had = ~1u; mark(0); }
+    const double now = Now(); if (now - told < .5) return !g_enough; told = now; if (first < 0 && g.part > 0) first = g.part; static double said = 0; if (now - said > 30) { said = now; sceSystemServicePowerTick(); Say("HD %.1f%% %s, %u made, %.2f GB, chip busy %.0f%%, memory %.2f GB", g.part * 100, g.where, g.made, double(g.bytes) / 1e9, net->seconds / (now - t0) * 100, Mapped() / 1073741824.0); const auto& z = hd_maker::spent; Say("   %u tiles; waits for the chip %.1f, copies %.1f, sends %.1f, nothing to send %.1f, of %.1f; packing %.1f", z.tiles, z.chip, z.copy, z.start, z.idle, now - t0, z.pack); }
+    const double took = now - t0, left = first >= 0 && took > 60 && g.part > first ? took / (g.part - first) * (1 - g.part) : -1; const int m = int(left / 60 + .5); char size[48]; snprintf(size, sizeof size, "%u textures made, %.1f GB", g.made, double(g.bytes) / 1e9);
+    { std::lock_guard l(g_status_lock); g_status.line = std::string(size) + (strcmp(g.where, "every map") ? std::string(". Now: ") + g.where : ". Now: what every map shares");
+      g_status.note = (left < 0 ? std::string("Working out the time. ") : m >= 90 ? "About " + std::to_string(m / 60) + " h " + std::to_string(m % 60) + " min left. " : Left(left) + " ") + "Hold Circle to stop and play; it goes on from here next time."; g_status.from = 0; g_status.to = 1; }
+    g_exact = g.part; return !g_enough; });
+  Say("HD TEXTURES: '%s' after %.0f s", end.c_str(), Now() - t0); if (!end.empty() && end != "stopped") { sorry(end); return; }
+  Show({end.empty() ? "HD textures are ready" : "Stopped", end.empty() ? "Turn them on in PS5 Settings, Graphics, Textures." : "What was made is kept, and can be used already.", "The game starts in a moment.", 0, 0, 0, 1, false}); sceKernelUsleep(5000000);
+}
 [[noreturn]] static void Start() { const int no = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr); Say("the game was not started: 0x%08x", no); Stop("The game is ready", "Close the app and open it again to play.", "This only happens once."); }
 static void* Build(void*) {
   try {
     const double t0 = Now(); const std::string key = Read(kKit + "/version.txt"), want = Read(kKit + "/disc.sha256").substr(0, 64); if (key.empty() || want.size() != 64) Stop("Setup is incomplete", "A file of the app is missing.", "Install the app again.");
     const std::string from = Disc(want); loading_disc(from);
-    if (access("/app0/game_code.so", F_OK) == 0 && Read("/app0/game_code.key") == key) { Say("the game is built already"); Start(); }   // only the disc had moved
+    if (access("/app0/game_code.so", F_OK) == 0 && Read("/app0/game_code.key") == key) { Say("the game is built already"); MakeHd(from); Start(); }   // only the disc had moved, or the HD textures are asked for
     std::error_code e; if (Read(kBuild + "/version.txt") != key) { std::filesystem::remove_all(kBuild, e); mkdir(kBuild.c_str(), 0777); if (!Put(kBuild + "/version.txt", key.data(), key.size())) Stop("The game could not be built", "The PS5 can't write to the app's folder.", kAgain); }
     for (const auto& d : {kGen, kPieces}) mkdir(d.c_str(), 0777);
     constexpr double base = 0, rest = 1; std::string why;
@@ -168,7 +215,7 @@ static void* Build(void*) {
     if (rename(made.c_str(), "/app0/game_code.so") || !Put("/app0/game_code.key", key.data(), key.size())) Stop("The game could not be saved", "The PS5 can't write to the app's folder.", kAgain);
     if (access("/app0/keep_build.txt", F_OK) != 0) std::filesystem::remove_all(kBuild, e);
     std::filesystem::remove_all("/app0/setup_root", e); g_exact = 1; Say("FINISHED in %.0f s", Now() - t0); sceKernelUsleep(1200000);
-    Start();
+    MakeHd(from); Start();
   } catch (const std::exception& x) { Stop("The setup stopped", x.what(), kAgain); } catch (...) { Stop("The setup stopped", "Unknown problem.", kAgain); }
 }
 int main(int, char**) {

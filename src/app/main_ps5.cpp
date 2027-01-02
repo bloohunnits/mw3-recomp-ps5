@@ -88,13 +88,16 @@ static void KeepSaves() {
   if (back > 0) Tell("Your MW3 Recomp saves were brought back from the backup.");
   g_keeper.Begin(); pthread_t t; pthread_create(&t, nullptr, KeepOn, nullptr);
 }
+// The HD textures are made by setup.bin, with the game closed (src/hd_maker): this file asks for it, and says where they go.
+#define MAKE_HD "/app0/make_hd.txt"
+extern "C" void mw3_make_hd() { const char* to = getenv("MW2_HD_MADE"); if (FILE* f = to ? fopen(MAKE_HD, "w") : nullptr) { fprintf(f, "%s\n", to); fclose(f); } }
 #if MW3_SPLIT_APP
 // The app without the game's code: setup.bin makes game_code.so from the player's disc, once per version of the kit.
 static bool FirstLine(const char* path, char* to, size_t n) { FILE* f = fopen(path, "r"); if (!f) return false; const bool ok = fgets(to, int(n), f) != nullptr; fclose(f); if (ok) to[strcspn(to, "\r\n")] = 0; return ok; }
 static void SetupFirst() {
   char want[64] = "", have[64] = "", image[1024] = ""; FirstLine("/app0/kit/version.txt", want, sizeof want); FirstLine("/app0/game_code.key", have, sizeof have);
   const bool disc = FirstLine("/app0/disc/image.txt", image, sizeof image) && !access(image, R_OK) && !access("/app0/disc/default.xex", R_OK);
-  if (disc && *want && !strcmp(want, have) && !access("/app0/game_code.so", R_OK)) { setenv("MW2_DISC_IMAGE", image, 1); return; }
+  if (access(MAKE_HD, F_OK) && disc && *want && !strcmp(want, have) && !access("/app0/game_code.so", R_OK)) { setenv("MW2_DISC_IMAGE", image, 1); return; }
   Say("starting the setup"); ps5_log_drain(0); const int no = access("/app0/setup.bin", F_OK) ? -1 : sceSystemServiceLoadExec("/app0/setup.bin", nullptr);
   char l[128]; snprintf(l, sizeof l, "The setup could not be started (0x%08x). Install the app again.", unsigned(no)); Tell(l); sceKernelUsleep(3000000); End(l);
 }
@@ -147,7 +150,8 @@ int main(int, char**) {
   mkdir("/app0/shaders", 0777);
   setenv("MW2_PIPELINE_CACHE", "/app0/shaders/pipelines.bin", 0); setenv("MW2_SHADER_CACHE", "/app0/shaders/drawn.bin", 0); setenv("MW2_TEXTURES_AHEAD", "1", 0);
   // Packs a player adds lie beside the program: nothing here names a game folder (install::GameFolder).
-  setenv("MW2_HD_PACK", "/app0/hd.pack", 0); setenv("MW2_RAY_GUN_PACK", "/app0/raygun.pack", 0);
+  setenv("MW2_HD_PACK", "/app0/hd.pack", 0); setenv("MW2_HD_MADE", "/data/mw3/hd-textures", 0);      // outside the app: a reinstall leaves them
+  setenv("MW2_RAY_GUN_PACK", "/app0/raygun.pack", 0);
 #if MW3_SPLIT_APP
   // A player's defaults; env.txt and the settings page change them.
   for (const char* const* d = (const char* const[]){"MW2_NETWORK", "friends", "MW2_SCALE", "4", "MW2_SHADOW_SCALE", "4", "MW2_ANISOTROPY", "16", "MW2_SHARPEN", "30", "MW2_SMOOTH_SHADOWS", "1", "MW2_BUTTONS", "1", "MW2_CONSOLE", "1:set ui_autoContinue 1", nullptr}; *d; d += 2) setenv(d[0], d[1], 1);

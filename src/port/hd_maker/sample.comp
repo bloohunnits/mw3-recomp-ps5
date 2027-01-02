@@ -1,0 +1,39 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// The last step: each dot becomes 4 x 4, each read from four places the network chose. Written without the sixteen dots' margin.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 3) writeonly buffer Out { uint O[]; };
+// weights: offset 48 -> 128, its bias, scope 48 -> 128, then 3 x 48 and its bias
+void main()
+{
+    const uint M = extra; const ivec2 at = ivec2(gl_GlobalInvocationID.xy) + int(M); if (at.x >= int(W - M) || at.y >= int(H - M)) return;
+    V v[12]; [[unroll]] for (uint i = 0; i < 12; i++) v[i] = F[At(in_, i, at.x, at.y)];
+    vec4 off[32];
+    for (uint o = 0; o < 32; o++)
+    {
+        vec4 a = vec4(P[weights + 32 * 48 + o]), c = vec4(0);
+        for (uint i = 0; i < 12; i++) { a += vec4(Times(weights + (o * 12 + i) * 4, v[i])); c += vec4(Times(weights + 32 * 48 + 32 + (o * 12 + i) * 4, v[i])); }
+        off[o] = a * 0.5 / (1.0 + exp(-c));
+    }
+    const uint e = weights + 32 * 48 * 2 + 32, across = (W - 2 * M) * 4;
+    for (uint p = 0; p < 16; p++)
+    {
+        vec4 rgb = vec4(P[e + 48]);
+        for (uint g = 0; g < 4; g++)
+        {
+            const uint k = g * 16 + p;
+            const vec2 to = clamp(vec2(at) + vec2(off[k / 4][k % 4], off[16 + k / 4][k % 4]) + (vec2(p % 4, p / 4) - 1.5) / 4.0, vec2(0), vec2(W - 1, H - 1));
+            const ivec2 a = ivec2(to), c = min(a + 1, ivec2(W - 1, H - 1)); const vec2 f = to - vec2(a);
+            [[unroll]] for (uint j = 0; j < 3; j++)
+            {
+                const uint s = g * 3 + j;
+                const vec4 t = mix(mix(vec4(F[At(in_, s, a.x, a.y)]), vec4(F[At(in_, s, c.x, a.y)]), f.x), mix(vec4(F[At(in_, s, a.x, c.y)]), vec4(F[At(in_, s, c.x, c.y)]), f.x), f.y);
+                [[unroll]] for (uint q = 0; q < 4; q++) rgb += vec4(P[e + s * 4 + q]) * t[q];
+            }
+        }
+        rgb = clamp(rgb, 0.0, 1.0);
+        const ivec2 to = (at - int(M)) * 4 + ivec2(p % 4, p / 4);
+        O[uint(to.y) * across + uint(to.x)] = uint(rgb.x * 2047.0 + 0.5) | uint(rgb.y * 2047.0 + 0.5) << 11 | uint(rgb.z * 1023.0 + 0.5) << 22;
+    }
+}

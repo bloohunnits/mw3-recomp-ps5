@@ -464,9 +464,11 @@ namespace
     }
 
     // Modern Warfare 3's file of the pistol, from its disc image or from a folder of its files.
-    Bytes Pistol(const std::string& mw3)
+    Bytes File3(const std::string& mw3, const std::string& name);
+    Bytes Pistol(const std::string& mw3) { return File3(mw3, "common_survival.ff"); }
+    Bytes File3(const std::string& mw3, const std::string& name)
     {
-        const std::string name = "common_survival.ff"; std::error_code ec;
+        std::error_code ec;
         if (!std::filesystem::is_directory(mw3, ec)) { Disc disc(mw3); if (!disc.Has(name)) Stop("The Modern Warfare 3 disc could not be read."); return disc.Read(name); }
         std::ifstream in(mw3 + "/" + name, std::ios::binary);
         if (!in) Stop("The Modern Warfare 3 disc could not be read.");
@@ -552,4 +554,38 @@ std::string bo2_addon::Make(const std::string& bo2Iso, const std::string& mw3, c
 {
     try { All(bo2Iso, mw3, pack); LOGI("bo2: %s made from %s", pack.c_str(), bo2Iso.c_str()); return {}; }
     catch (const std::exception& e) { LOGW("bo2: %s", e.what()); return e.what(); }
+}
+
+// A material: its record of 58 bytes, which begins with FFFFFFFF, its name, its one picture's place and that picture's record, with the
+// sizes { 1A200154, ..., the bytes, width, height, ... }, a name of its own or the place of one, and the picture as the console has it.
+std::vector<uint8_t> bo2_addon::Icons(const std::string& mw3, const std::vector<std::string>& names, uint32_t size, uint32_t bytes)
+{
+    try
+    {
+        const Bytes level = LevelFile3(File3(mw3, "common_mp.ff"));
+        Bytes all;
+        for (const std::string& name : names)
+        {
+            size_t picture = 0;
+            const Bytes word(name.c_str(), name.c_str() + name.size() + 1);
+            for (auto at = level.begin(); !picture; ++at)
+            {
+                at = std::search(at, level.end(), std::boyer_moore_horspool_searcher(word.begin(), word.end()));
+                if (at == level.end()) break;
+                const size_t n = size_t(at - level.begin()), end = n + name.size() + 1;
+                if (n < 0x58 || U(&level[n - 0x58]) != 0xFFFFFFFFu || end + 400 + bytes > level.size()) continue;
+                for (size_t q = end; q < end + 160 && !picture; q++)
+                {
+                    if (U(&level[q]) != 0x1A200154u || U(&level[q + 8]) != bytes || H(&level[q + 12]) != size || H(&level[q + 14]) != size) continue;
+                    const size_t own = q + 0x38;                                             // the picture's name: here, or where it is
+                    picture = own + 4;
+                    if (U(&level[own]) == 0xFFFFFFFFu) picture += std::strlen(reinterpret_cast<const char*>(&level[picture])) + 1;
+                }
+            }
+            if (!picture || picture + bytes > level.size()) Stop("no picture " + name);
+            all.insert(all.end(), level.begin() + long(picture), level.begin() + long(picture + bytes));
+        }
+        return all;
+    }
+    catch (const std::exception& e) { LOGW("perk icons: %s", e.what()); return {}; }
 }

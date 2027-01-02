@@ -12,6 +12,10 @@ Do you also own Black Ops 2 for Xbox 360? Put its .iso in /data/mw3/ too, at any
 Then turn on Ray Gun in PS5 Settings and say yes to the restart. It is in the Survival shop, under Handguns, for $22,000. With a friend, both of you need it.
 Nothing from Black Ops 2 is in this download, and without the disc there is no Ray Gun. Made to work with every Xbox 360 edition of Black Ops 2; tried so far with the France and Canada disc.
 
+HD TEXTURES (optional)
+You can skip this and just play. If you want them, your PS5 makes sharper textures from your own disc, once: in PS5 Settings, Graphics, set HD textures to "Make them now" and say yes. It takes about 55 minutes and 8 GB. Hold Circle to stop and play, and go on later from the same menu.
+When they are made, set Textures to HD in the same menu. They stay off until you do. They are kept in /data/mw3/hd-textures, so an update does not make them again. Do not share them.
+
 SURVIVAL OPTIONS
 In PS5 Settings: time between rounds, money, time to revive, friendly fire, how many perks you can hold, more perks, and stronger armor. "More perks" and "Armor tiers" are on; turn them off for the original shop.
 

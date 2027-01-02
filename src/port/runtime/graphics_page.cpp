@@ -29,6 +29,7 @@
 
 #if MW3_PS5
 extern "C" void mw3_restart();
+extern "C" void mw3_make_hd();
 #endif
 
 namespace
@@ -40,6 +41,7 @@ namespace
 #define MW3_KEEPS_SAVES 1
 #endif
     struct Choice { int value; const char* label; };
+    [[maybe_unused]] constexpr const char* kMake = "MW2_HD_MAKE";
     struct Row
     {
         const char* name;       // the switch
@@ -101,7 +103,7 @@ namespace
         { "MW2_SAVE_BACKUP", "Back up saves", "A copy outside the app, put back by itself after a reinstall",
           { { 0, "Off" }, { 1, "On" } }, nullptr, 0, 0, 0, 1 },       // the app's start reads it from the file (ps5/save_keeper.h)
 #endif
-        { "MW2_SURVIVAL_BETWEEN", "Time between rounds", "How long before the next wave; both can still press ready",
+        { "MW2_SURVIVAL_BETWEEN", "Time between waves", "How long before the next wave; both can still press ready",
           { { 10, "10 seconds" }, { 15, "15 seconds" }, { 30, "30 seconds (original)" }, { 45, "45 seconds" }, { 60, "1 minute" }, { 90, "1 minute 30" }, { 120, "2 minutes" }, { 180, "3 minutes" } },
           [](int v) { survival::Set("MW2_SURVIVAL_BETWEEN", v); }, 0, 0, 0, 30, 1 },
         { "MW2_SURVIVAL_MONEY", "Starting money", "What each player has at the first wave",
@@ -122,15 +124,17 @@ namespace
           { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { survival::Set("MW2_SURVIVAL_ARMOR", v); }, 0, 0, 0, 1, 1 },
         { "MW2_WEAPON_STATS", "Gun stats in the shop", "Each gun's numbers under its description",
           { { 0, "Off (original)" }, { 1, "On" } }, [](int v) { weapon_stats::Show(v != 0); }, 0, 0, 0, 1, 1 },
-        // Only a player who added a folder of textures sees it (Load).
         { "MW2_HD_TEXTURES", "Textures", "Sharper walls, ground, metal and clothes",
           { { 0, "Original" }, { 1, "HD" } }, [](int v) { gpu::hd::Show(v != 0); }, 0, 0, 0, 0, 2 },
+        // Not a setting but a job (src/hd_maker): never kept in the file. Load says how far it is.
+        { kMake, "HD textures", "", { { 0, "Not made" }, { 1, "Make them now" } }, nullptr, 0, 0, 0, 0, 2 },
     };
+    [[maybe_unused]] constexpr const char* kMakeTold = "Made once on this PS5 from your disc. Takes about 55 minutes and 8 GB. Stop at any time; it goes on later.";
     // What the page shows, line by line: places in g_rows, and those that are not settings: what puts a page back as it came, the pages to
     // go to from the first, and a line that only tells something.
     constexpr int kDefaults = -1, kPages[] = { -2, -3, -4 }, kTold = -5;
     constexpr struct { const char* label; const char* about; int page; } kTo[] = {
-        { "Survival options", "Time between rounds, money, perks, armor and friendly fire", 1 },
+        { "Survival options", "Time between waves, money, perks, armor and friendly fire", 1 },
         { "Graphics", "Resolution, smoothing, shadows and sharpness", 2 },
         { "Weapon stats", "Damage, fire rate, range and reload of the guns you carry", 3 } };
     int g_page = 0;
@@ -186,7 +190,7 @@ namespace
     void Save()
     {
         std::ofstream out(File(), std::ios::trunc);
-        for (const Row& row : g_rows) out << row.name << '=' << row.value << '\n';
+        for (const Row& row : g_rows) if (row.name != kMake) out << row.name << '=' << row.value << '\n';
         out.flush();
         if (out) LOGI("graphics: kept in %s", File().c_str());
         else LOGW("graphics: %s could not be written", File().c_str());
@@ -217,10 +221,12 @@ namespace
     bool g_ask = false;
     int g_answer = 0;
     bool Waits() { return std::any_of(std::begin(g_rows), std::end(g_rows), [](const Row& row) { return !row.hidden && !row.now && row.value != row.started; }); }
+    bool Makes() { return std::any_of(std::begin(g_rows), std::end(g_rows), [](const Row& row) { return row.name == kMake && row.value; }); }
     void Restart()
     {
         LOGI("graphics: the player restarts the game for the new settings");
 #if MW3_PS5
+        if (Makes()) mw3_make_hd();
         mw3_restart();
 #else
         std::fflush(nullptr);
@@ -241,6 +247,7 @@ namespace
         {
             Save();
         }
+        for (Row& row : g_rows) if (row.name == kMake) row.value = 0;       // asked for and not wanted after all
         g_changed = false;
     }
 
@@ -252,10 +259,11 @@ namespace
         native_panel::List page;
         if (g_ask)
         {
-            page.title = "RESTART NOW?";
+            const bool make = Makes();
+            page.title = make ? "MAKE HD TEXTURES?" : "RESTART NOW?";
             page.chosen = g_answer;
-            page.rows = { { "YES, RESTART THE GAME", "", kWhite, false }, { "NO, LATER", "", kWhite, false } };
-            page.about = g_answer ? "Your changes start the next time you open the game." : "The game closes and opens again with your changes.";
+            page.rows = { { make ? "YES, START NOW" : "YES, RESTART THE GAME", "", kWhite, false }, { "NO, LATER", "", kWhite, false } };
+            page.about = make ? g_answer ? "You can start it here at any time." : kMakeTold : g_answer ? "Your changes start the next time you open the game." : "The game closes and opens again with your changes.";
             native_panel::ShowList(std::move(page));
             return;
         }
@@ -276,11 +284,11 @@ namespace
             const Row& row = g_rows[i];
             const bool waits = !row.now && row.value != row.started, group = !std::strcmp(row.name, "MW2_ONLINE") || !std::strcmp(row.name, "MW2_UNLOCK_ALL") || !std::strcmp(row.name, "MW2_WEAPON_STATS") || !std::strcmp(row.name, "MW2_BUTTONS");
             later |= waits;
-            page.rows.push_back({ upper(row.label), upper(row.choices[size_t(Index(row))].label) + (waits ? "  (RESTART THE GAME)" : row.now || row.choices.size() < 2 ? "" : "  (NEEDS RESTART)"), waits ? kGold : kWhite, group });
+            page.rows.push_back({ upper(row.label), upper(row.choices[size_t(Index(row))].label) + (row.name == kMake ? "" : waits ? "  (RESTART THE GAME)" : row.now || row.choices.size() < 2 ? "" : "  (NEEDS RESTART)"), waits ? kGold : kWhite, group });
         }
         const int at = lines[std::min(size_t(g_focus), lines.size() - 1)];
         const bool waits = at >= 0 && !g_rows[at].now && g_rows[at].value != g_rows[at].started;
-        page.about = waits ? "Close the game and open it again to apply this." : at >= 0 ? std::string(g_rows[at].about) + (g_page == 1 && std::strcmp(g_rows[at].name, "MW2_WEAPON_STATS") ? ". From the next match; online, the host's choice counts for both." : ".") : at == kTold ? "The game's own numbers, without what is fitted to the gun." : Goes(at) ? std::string(To(at).about) + "." : later ? "Close the game and open it again to apply the yellow ones." : "Every setting as it came.";
+        page.about = at >= 0 && g_rows[at].name == kMake ? g_rows[at].about : waits ? "Close the game and open it again to apply this." : at >= 0 ? std::string(g_rows[at].about) + (g_page == 1 && std::strcmp(g_rows[at].name, "MW2_WEAPON_STATS") ? ". From the next match; online, the host's choice counts for both." : ".") : at == kTold ? "The game's own numbers, without attachments." : Goes(at) ? std::string(To(at).about) + "." : later ? "Close the game and open it again to apply the yellow ones." : "Every setting as it came.";
         page.aboutColour = waits ? kGold : kWhite;
         native_panel::ShowList(std::move(page));
     }
@@ -307,7 +315,21 @@ void graphics_page::Load()
 {
     std::lock_guard lock(g_lock);
     std::error_code ec;
-    if (!gpu::hd::Have() && !env::Text("MW2_TEXTURE_REPLACE") && !std::filesystem::is_directory(install::GameFolder() / "replace", ec)) Named("MW2_HD_TEXTURES").hidden = true;
+    const gpu::hd::Made made = gpu::hd::State();
+    Row& make = Named(kMake);
+    if (env::Text("MW2_HD_MADE"))
+    {
+        static const std::string part = "Make the rest (" + std::to_string(gpu::hd::Percent()) + "% made)";
+        make.about = kMakeTold;
+        if (made == gpu::hd::Made::Part) { make.choices = { { 0, "Part made" }, { 1, part.c_str() } }; make.about = "The finished ones can be used already. The rest goes on where it stopped."; }
+        if (made == gpu::hd::Made::Whole) { make.choices = { { 0, "Made" } }; make.about = "They are on this PS5. \"Textures\" above turns them on and off."; }
+        if (made == gpu::hd::Made::None) Named("MW2_HD_TEXTURES").about = "HD needs the HD textures below; make them once";
+    }
+    else
+    {
+        make.hidden = true;
+        if (made == gpu::hd::Made::None && !env::Text("MW2_TEXTURE_REPLACE") && !std::filesystem::is_directory(install::GameFolder() / "replace", ec)) Named("MW2_HD_TEXTURES").hidden = true;
+    }
     if (!ray_gun::pack::Have())
     {
         Row& row = Named("MW2_RAY_GUN");

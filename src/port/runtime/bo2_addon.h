@@ -12,4 +12,6 @@ namespace bo2_addon
     std::string Find(const std::vector<std::string>& folders);
     // Writes `pack`, whole or not at all. Empty when it did, else a sentence for the player. `mw3`: that disc's image, or a folder of its files.
     std::string Make(const std::string& bo2Iso, const std::string& mw3, const std::string& pack);
+    // From the player's own Modern Warfare 3 disc: these materials' pictures, one after the other, or nothing (perk_icons.cpp).
+    std::vector<uint8_t> Icons(const std::string& mw3, const std::vector<std::string>& names, uint32_t size, uint32_t bytes);
 }

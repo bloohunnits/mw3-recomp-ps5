@@ -1,0 +1,19 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "fft.glsl"
+layout(local_size_x = 32) in;
+layout(std430, binding = 5) readonly buffer Made { V M[]; };
+shared vec4 g[512];
+void main()
+{
+    const uvec2 tiles = (uvec2(W, H) + 15) / 16, tile = uvec2(gl_WorkGroupID.x % tiles.x, gl_WorkGroupID.x / tiles.x); const uint me = gl_LocalInvocationIndex, slice = gl_WorkGroupID.y, n = tiles.x * tiles.y;
+    vec4 v[32]; [[unroll]] for (uint i = 0; i < 32; i++) v[i] = vec4(M[((i * 32 + me) * 4 + slice) * n + gl_WorkGroupID.x]);
+    Fourier(v, 1.0);
+    [[unroll]] for (uint i = 0; i < 16; i++) g[i * 32 + me] = v[i];
+    barrier();
+    const int y = int(tile.y * 16 + me); if (me >= 16 || y >= int(H)) return;
+    [[unroll]] for (uint i = 0; i < 32; i++) v[i] = g[me * 32 + i];
+    Fourier(v, 1.0);
+    const vec4 b = vec4(P[bias + slice]); [[unroll]] for (int x = 0; x < 16; x++) if (int(tile.x * 16) + x < int(W)) F[At(out_, slice, int(tile.x * 16) + x, y)] = V(v[x] + b);
+}

@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// 3 x 3, eight dots (4 x 2) of one slice at a time, so that the weights are read once for all of them.
+layout(local_size_x_id = 2, local_size_y_id = 3, local_size_z = 1) in;
+layout(constant_id = 0) const uint IN = 16;
+layout(constant_id = 1) const uint AFTER = 0;   // 0 nothing, 1 mish, 2 sigmoid times the input, 3 the picture repeated added (extra)
+V Mish(V v) { const vec4 x = vec4(v); return V(x * tanh(mix(log(1.0 + exp(min(x, vec4(20.0)))), x, greaterThan(x, vec4(20.0))))); }
+void main()
+{
+    const ivec2 at = ivec2(gl_GlobalInvocationID.xy) * ivec2(4, 2);
+    const uint o = gl_GlobalInvocationID.z;
+    const V b = P[bias + o];
+    V r[8] = V[8](b, b, b, b, b, b, b, b);
+    uint m = weights + o * IN * 36;
+    for (uint i = 0; i < IN; i++)
+    {
+        V v[24];
+        uint line = At(in_, i, at.x - 1, at.y - 1);
+        [[unroll]] for (uint y = 0; y < 4; y++, line += W + 2 * B) [[unroll]] for (uint x = 0; x < 6; x++) v[y * 6 + x] = F[line + x];
+        [[unroll]] for (uint k = 0; k < 9; k++, m += 4)
+        {
+            const V a0 = P[m], a1 = P[m + 1], a2 = P[m + 2], a3 = P[m + 3];
+            [[unroll]] for (uint p = 0; p < 8; p++)
+            {
+                const V s = v[(p / 4 + k / 3) * 6 + p % 4 + k % 3];
+                r[p] = fma(a0, s.xxxx, fma(a1, s.yyyy, fma(a2, s.zzzz, fma(a3, s.wwww, r[p]))));
+            }
+        }
+    }
+    const uint to = o + (o >= 4 ? gap : 0);
+    [[unroll]] for (uint p = 0; p < 8; p++)
+    {
+        const int x = at.x + int(p % 4), y = at.y + int(p / 4);
+        V s = r[p];
+        if (AFTER == 1) s = Mish(s);
+        if (AFTER == 2) s = V(1.0 / (1.0 + exp(-vec4(s)))) * F[At(in_, o, x, y)];
+        if (AFTER == 3) s += V(F[At(extra, 0, x, y)][o / 4]);
+        F[At(out_, to, x, y)] = s;
+    }
+}

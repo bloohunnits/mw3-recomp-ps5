@@ -1,6 +1,6 @@
 # The setup program that runs once on the PS5, and the rest of the files it needs there (kit/). Nothing in them comes from the disc.
 # Every .cpp and .c file in src/setup is compiled. A new part that needs more adds its options here:
-SETUP_INCLUDES="-I$W/src/ffmpeg-xma -I$W/film"     # -I and -D options, seen by every .cpp of the setup except compiler_files and linker
+SETUP_INCLUDES="-I$W/src/ffmpeg-xma -I$W/film -DMW3_PS5=1 -I$X/hd_maker -I$W/src/Vulkan-Headers/include"     # -I and -D options, seen by every .cpp of the setup except compiler_files and linker
 SETUP_LIBRARIES="$W/film/libavcodec/libavcodec.a $W/film/libavutil/libavutil.a"    # objects or .a files for the link
 # The film decoder of the setup's screen: FFmpeg's Bink alone, from the source that the runtime's sound decoder uses
 film() (
@@ -17,6 +17,9 @@ program() (
   for f in compiler_files linker; do /usr/lib/llvm-18/bin/clang++ $COM -nostdinc++ -isystem $T/include/c++/v1 -isystem $T/include -std=c++17 -fno-rtti -fno-exceptions -I$C/include -c $S/$f.cpp -o $f.o; done
   CXX="$SDK/bin/prospero-clang++ -std=gnu++20 -O2 -march=znver2 -fPIC -fexceptions -w"
   for f in $S/*.cpp; do f=$(basename $f .cpp); [ -f $f.o ] || $CXX $SETUP_INCLUDES -c $S/$f.cpp -o $f.o; done
+  # the HD textures' maker (src/port/hd_maker), with the runtime's own reading of textures
+  for f in hd_maker/{vk,hd_net,hd_make,blocks,rgbcx} runtime/gpu/{texture,texture_key}; do $CXX -O3 $SETUP_INCLUDES -c $X/$f.cpp -o hd_$(basename $f).o; done
+  $CC -O3 -march=znver2 -fPIC -w -I$X/XenonRecomp/thirdparty/libmspack/libmspack/mspack -c $X/runtime/xbox_lzx.c -o hd_xbox_lzx.o
   for f in $S/*.c; do sh $V/tooling/prospero-clang18 -std=gnu17 -O2 -fPIC -march=znver2 -w -c $f -o $(basename $f .c).o; done
   converter $CXX -- $CC -O2 -march=znver2 -fPIC -w
   source $V/tools/radv-link.sh; radv_link_recipe $V $SDK $V/.deps/native/radv-release/lib/libvulkan_radeon.ps5.a
@@ -30,6 +33,6 @@ program() (
 )
 run setup program
 # What the setup shows and looks for, and the key: a new one makes a PS5 build the game again. Pictures and letters do not count for it.
-rm -f $K/background.raw; cp $R/src/setup/font.raw $K/
+rm -f $K/background.raw; cp $R/src/setup/font.raw $R/src/port/hd_maker/hd_net.raw $K/
 cp $R/src/setup/{MW3.toml,shared_head.h} $X/XenonRecomp/XenonUtils/ppc_context.h $K/; echo $XEX_SHA256 > $K/disc.sha256
 (cd $K; { ls | grep -v '\.raw$' | grep -v version.txt | sort | xargs sha256sum; echo builder 1; } | sha256sum | cut -c1-32 > version.txt)

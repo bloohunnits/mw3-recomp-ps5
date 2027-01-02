@@ -1,0 +1,17 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "wino_half.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 4) writeonly buffer Turned { V T[]; };     // of each of the 36: slices, of each: tiles
+// out_: how many slices there are
+void main()
+{
+    const uvec2 tile = gl_GlobalInvocationID.xy, tiles = uvec2(W, H) / 4; if (any(greaterThanEqual(tile, tiles))) return;
+    V v[36]; uint line = At(in_, gl_GlobalInvocationID.z, int(tile.x * 4) - 1, int(tile.y * 4) - 1);
+    [[unroll]] for (uint y = 0; y < 6; y++, line += W + 2 * B) [[unroll]] for (uint x = 0; x < 6; x++) v[y * 6 + x] = F[line + x];
+    [[unroll]] for (uint i = 0; i < 6; i++) IntoHalf(v, i * 6, 1);
+    [[unroll]] for (uint i = 0; i < 6; i++) IntoHalf(v, i, 6);
+    const uint to = gl_GlobalInvocationID.z * tiles.x * tiles.y + tile.y * tiles.x + tile.x, step_ = out_ * tiles.x * tiles.y;
+    [[unroll]] for (uint f = 0; f < 36; f++) T[to + f * step_] = v[f];
+}

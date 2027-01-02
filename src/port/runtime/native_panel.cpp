@@ -3,6 +3,7 @@
 #include "title.h"
 #include "native_panel.h"
 #include "ray_gun_pack.h"
+#include "perk_icons.h"
 #include "env.h"
 #include "log.h"
 #include "kernel/kernel.h"
@@ -580,6 +581,7 @@ bool native_panel::Front(uint8_t* base)
 void native_panel::Frame(PPCContext& ctx, uint8_t* base)
 {
     ray_gun::pack::Keep(base);
+    perk_icons::Keep(base);
     static const bool off = env::Text("MW2_NATIVE_PANEL") && !env::Flag("MW2_NATIVE_PANEL");
     if (off) return;
     // The menus are loaded once at the start and again after each game: looked for every frame, by one look at the count.
